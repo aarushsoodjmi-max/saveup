@@ -42,7 +42,8 @@ from app.repositories.withdrawal_repository import WithdrawalRepository
 from app.schemas.withdrawal import WithdrawalRequestCreate
 from app.services.ledger_service import LedgerService
 from app.services.notification_service import NotificationService
-from app.services.sms_provider import SMSProvider, sms_provider as default_sms_provider
+from app.services.sms_provider import SMSProvider
+from app.services.sms_provider import sms_provider as default_sms_provider
 
 
 class WithdrawalService:
@@ -283,8 +284,11 @@ class WithdrawalService:
         except IntegrityError:
             self.db.rollback()
             existing = self.ledger_service.transaction_repo.get_by_idempotency_key(idempotency_key)
-            request = self.repo.get_by_id(request.id)
-            if existing is not None and request is not None:
+            reloaded = self.repo.get_by_id(request_id)
+            if reloaded is None:
+                raise NotFoundError("Withdrawal request not found") from None
+            request = reloaded
+            if existing is not None:
                 request.status = "COMPLETED"
                 request.transaction_id = existing.id
                 request.completed_at = existing.created_at

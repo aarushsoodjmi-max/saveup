@@ -15,7 +15,8 @@ from sqlalchemy.orm import Session
 
 from app.models.notification import Notification
 from app.repositories.notification_repository import NotificationRepository
-from app.services.push_provider import PushProvider, push_provider as default_push_provider
+from app.services.push_provider import PushProvider
+from app.services.push_provider import push_provider as default_push_provider
 
 logger = logging.getLogger("saveup.notifications")
 
@@ -33,7 +34,7 @@ class NotificationService:
             self.db.commit()
             self.push.send(str(user_id), title, message)
             return notification
-        except Exception:  # noqa: BLE001 - notifications must never break the caller
+        except Exception:
             logger.exception("Failed to create/send notification for user %s", user_id)
             self.db.rollback()
             return None

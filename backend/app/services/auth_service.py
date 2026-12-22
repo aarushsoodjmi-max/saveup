@@ -24,7 +24,7 @@ class AuthService:
         user = self.user_repo.get_by_phone(phone_number)
         is_new_user = user is None
 
-        if is_new_user:
+        if user is None:
             if not name or not name.strip():
                 raise ValidationAppError("name is required for first-time registration")
             user = self.user_repo.create(phone_number=phone_number, name=name.strip())

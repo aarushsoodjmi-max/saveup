@@ -41,8 +41,9 @@ withdrawals, and refunds. The invariants it enforces:
 import logging
 import random
 import time
+from collections.abc import Callable
 from decimal import Decimal
-from typing import Callable, TypeVar
+from typing import TypeVar
 from uuid import UUID
 
 from sqlalchemy.exc import DBAPIError, IntegrityError
@@ -130,24 +131,46 @@ class LedgerService:
                 )
                 time.sleep(backoff)
 
-    def _check_idempotent_replay(self, idempotency_key: str | None) -> Transaction | None:
+    def _check_idempotent_replay(
+        self, idempotency_key: str | None, **expected: object
+    ) -> Transaction | None:
+        """Returns the transaction already stored under this key, but only
+        if it is for the same request. Keys are unique across all users,
+        so a mismatch must be rejected rather than replayed.
+        """
         if not idempotency_key:
             return None
-        return self.transaction_repo.get_by_idempotency_key(idempotency_key)
+        existing = self.transaction_repo.get_by_idempotency_key(idempotency_key)
+        if existing is not None and any(
+            getattr(existing, field) != value for field, value in expected.items()
+        ):
+            raise ConflictError("This idempotency key was already used for a different request")
+        return existing
 
     def _commit_or_return_existing(
-        self, transaction: Transaction, idempotency_key: str | None
+        self,
+        stage: Callable[[], Transaction],
+        idempotency_key: str | None,
+        **expected: object,
     ) -> Transaction:
+        """Runs ``stage`` (mutate the locked goal and flush the ledger
+        row) and commits. A concurrent request with the same
+        ``idempotency_key`` can win between our pre-check and our lock,
+        which surfaces either as the unique constraint firing on flush
+        or as a business rule failing against the winner's new balance.
+        In both cases the winner's transaction is the answer.
+        """
         try:
-            self.transaction_repo.create(transaction)
+            transaction = stage()
             self.db.commit()
-        except IntegrityError:
+        except (IntegrityError, ConflictError, InsufficientBalanceError) as exc:
             self.db.rollback()
-            if idempotency_key:
-                existing = self.transaction_repo.get_by_idempotency_key(idempotency_key)
-                if existing:
-                    return existing
-            raise ConflictError("This transaction has already been processed") from None
+            existing = self._check_idempotent_replay(idempotency_key, **expected)
+            if existing is not None:
+                return existing
+            if isinstance(exc, IntegrityError):
+                raise ConflictError("This transaction has already been processed") from None
+            raise
         self.db.refresh(transaction)
         return transaction
 
@@ -233,21 +256,30 @@ class LedgerService:
         idempotency_key: str | None,
         metadata: dict | None,
     ) -> Transaction:
-        replay = self._check_idempotent_replay(idempotency_key)
+        expected: dict[str, object] = {
+            "user_id": user.id,
+            "goal_id": goal_id,
+            "transaction_type": "DEPOSIT",
+            "amount": amount,
+        }
+        replay = self._check_idempotent_replay(idempotency_key, **expected)
         if replay is not None:
             return replay
 
         goal = self._load_owned_goal_locked(goal_id, user.id)
-        transaction = self.apply_deposit_locked(
-            goal=goal,
-            user_id=user.id,
-            amount=amount,
-            reference_type=reference_type,
-            reference_id=reference_id,
-            idempotency_key=idempotency_key,
-            metadata=metadata,
+        return self._commit_or_return_existing(
+            lambda: self.apply_deposit_locked(
+                goal=goal,
+                user_id=user.id,
+                amount=amount,
+                reference_type=reference_type,
+                reference_id=reference_id,
+                idempotency_key=idempotency_key,
+                metadata=metadata,
+            ),
+            idempotency_key,
+            **expected,
         )
-        return self._commit_or_return_existing(transaction, idempotency_key)
 
     def apply_withdrawal_locked(
         self,
@@ -328,21 +360,30 @@ class LedgerService:
         idempotency_key: str | None,
         metadata: dict | None,
     ) -> Transaction:
-        replay = self._check_idempotent_replay(idempotency_key)
+        expected: dict[str, object] = {
+            "user_id": user.id,
+            "goal_id": goal_id,
+            "transaction_type": "WITHDRAWAL",
+            "amount": amount,
+        }
+        replay = self._check_idempotent_replay(idempotency_key, **expected)
         if replay is not None:
             return replay
 
         goal = self._load_owned_goal_locked(goal_id, user.id)
-        transaction = self.apply_withdrawal_locked(
-            goal=goal,
-            user_id=user.id,
-            amount=amount,
-            reference_type=reference_type,
-            reference_id=reference_id,
-            idempotency_key=idempotency_key,
-            metadata=metadata,
+        return self._commit_or_return_existing(
+            lambda: self.apply_withdrawal_locked(
+                goal=goal,
+                user_id=user.id,
+                amount=amount,
+                reference_type=reference_type,
+                reference_id=reference_id,
+                idempotency_key=idempotency_key,
+                metadata=metadata,
+            ),
+            idempotency_key,
+            **expected,
         )
-        return self._commit_or_return_existing(transaction, idempotency_key)
 
     # ------------------------------------------------------------------
     def refund_deposit(
@@ -372,7 +413,9 @@ class LedgerService:
         idempotency_key: str | None,
         metadata: dict | None,
     ) -> Transaction:
-        replay = self._check_idempotent_replay(idempotency_key)
+        replay = self._check_idempotent_replay(
+            idempotency_key, transaction_type="REFUND", reference_id=transaction_id
+        )
         if replay is not None:
             return replay
 
@@ -412,7 +455,12 @@ class LedgerService:
             idempotency_key=idempotency_key,
             extra_metadata=metadata,
         )
-        return self._commit_or_return_existing(refund_txn, idempotency_key)
+        return self._commit_or_return_existing(
+            lambda: self.transaction_repo.create(refund_txn),
+            idempotency_key,
+            transaction_type="REFUND",
+            reference_id=transaction_id,
+        )
 
     # ------------------------------------------------------------------
     def get_transaction_for_user(self, transaction_id: UUID, user: User) -> Transaction:

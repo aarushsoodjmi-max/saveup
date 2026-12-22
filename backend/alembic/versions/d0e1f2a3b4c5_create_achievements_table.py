@@ -5,19 +5,18 @@ Revises: c9d0e1f2a3b4
 Create Date: 2026-08-27 09:45:00.000000
 
 """
-from typing import Sequence, Union
+from collections.abc import Sequence
 
-from alembic import op
 import sqlalchemy as sa
 
+from alembic import op
 from app.core.uuid_type import UUIDType
-
 
 # revision identifiers, used by Alembic.
 revision: str = 'd0e1f2a3b4c5'
-down_revision: Union[str, Sequence[str], None] = 'c9d0e1f2a3b4'
-branch_labels: Union[str, Sequence[str], None] = None
-depends_on: Union[str, Sequence[str], None] = None
+down_revision: str | Sequence[str] | None = 'c9d0e1f2a3b4'
+branch_labels: str | Sequence[str] | None = None
+depends_on: str | Sequence[str] | None = None
 
 
 def upgrade() -> None:

@@ -13,7 +13,8 @@ def get_my_profile(current_user: User = Depends(get_current_user)):
     return current_user
 
 
-@router.api_route("/me", methods=["PUT", "PATCH"], response_model=UserProfile)
+@router.put("/me", response_model=UserProfile)
+@router.patch("/me", response_model=UserProfile)
 def update_my_profile(
     payload: UpdateProfileRequest,
     current_user: User = Depends(get_current_user),

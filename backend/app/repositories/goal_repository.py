@@ -1,3 +1,4 @@
+from decimal import Decimal
 from uuid import UUID
 
 from sqlalchemy import func, select
@@ -63,7 +64,7 @@ class GoalRepository:
         stmt = select(func.count()).select_from(Goal).where(Goal.status == status)
         return self.db.execute(stmt).scalar_one()
 
-    def sum_saved_amount(self) -> float:
+    def sum_saved_amount(self) -> Decimal:
         stmt = select(func.coalesce(func.sum(Goal.saved_amount), 0))
         return self.db.execute(stmt).scalar_one()
 

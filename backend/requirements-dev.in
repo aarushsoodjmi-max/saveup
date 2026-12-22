@@ -1,0 +1,10 @@
+# Test and tooling dependencies. After editing, run `make lock`.
+-r requirements.in
+httpx==0.28.1             # required by Starlette's TestClient
+mypy
+pip-audit
+pre-commit
+pytest==9.0.3
+pytest-cov
+ruff
+types-redis

@@ -1,3 +1,4 @@
+from decimal import Decimal
 from uuid import UUID
 
 from sqlalchemy import func, select
@@ -74,7 +75,7 @@ class TransactionRepository:
         rows = list(self.db.execute(list_stmt).scalars().all())
         return rows, total
 
-    def sum_by_type(self, transaction_type: str, status: str = "SUCCESS") -> float:
+    def sum_by_type(self, transaction_type: str, status: str = "SUCCESS") -> Decimal:
         stmt = select(func.coalesce(func.sum(Transaction.amount), 0)).where(
             Transaction.transaction_type == transaction_type,
             Transaction.status == status,

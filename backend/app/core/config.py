@@ -42,9 +42,6 @@ class Settings(BaseSettings):
     rate_limit_login_per_hour: int = 10
     rate_limit_default_per_minute: int = 60
 
-    # --- Idempotency ---
-    idempotency_key_ttl_seconds: int = 86400  # 24 hours
-
     # --- Ledger retry (transient MySQL write-conflict recovery) ---
     # Applies to retryable DBAPI errors surfaced during a row-locked
     # ledger operation -- e.g. MySQL 1020 ("Record has changed since

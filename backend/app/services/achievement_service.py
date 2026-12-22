@@ -60,7 +60,7 @@ class AchievementService:
                         user_id=user_id, achievement_title=achievement.title
                     )
             return newly_unlocked
-        except Exception:  # noqa: BLE001
+        except Exception:
             logger.exception("Failed to evaluate achievements for user %s", user_id)
             self.db.rollback()
             return []

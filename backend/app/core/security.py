@@ -17,7 +17,7 @@ Design notes
 import hashlib
 import hmac
 import secrets
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from enum import Enum
 from typing import Any
 from uuid import UUID
@@ -38,7 +38,7 @@ class TokenError(Exception):
 
 
 def _now() -> datetime:
-    return datetime.now(timezone.utc)
+    return datetime.now(UTC)
 
 
 def create_access_token(user_id: UUID, role: str) -> tuple[str, datetime]:
@@ -98,7 +98,7 @@ def hash_otp(phone_number: str, otp: str) -> str:
     Binding the phone number into the MAC prevents a stolen OTP hash for
     one phone number from being replayed against another.
     """
-    message = f"{phone_number}:{otp}".encode("utf-8")
+    message = f"{phone_number}:{otp}".encode()
     key = settings.otp_hash_secret.encode("utf-8")
     return hmac.new(key, message, hashlib.sha256).hexdigest()
 

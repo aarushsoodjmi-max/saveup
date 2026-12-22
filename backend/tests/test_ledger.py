@@ -148,7 +148,7 @@ def test_concurrent_deposits_do_not_lose_updates(session_factory, make_user):
         session = session_factory()
         try:
             LedgerService(session).deposit(user=user, goal_id=goal_id, amount=Decimal("50.00"))
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:
             errors.append(exc)
         finally:
             session.close()
@@ -209,42 +209,89 @@ def test_concurrent_withdrawals_never_overdraw(session_factory, make_user):
     verify_session.close()
 
 
-def test_concurrent_duplicate_idempotency_key_only_applies_once(session_factory, make_user):
-    """Simulates two near-simultaneous retries of the exact same
-    request (same idempotency key). The DB UNIQUE constraint -- not
-    just the in-process pre-check -- must be what prevents the double
-    apply, since both threads can pass the pre-check before either
-    commits.
+@pytest.mark.parametrize(
+    ("operation", "target", "opening", "amount", "expected"),
+    [
+        ("deposit", "1000.00", "0.00", "30.00", "30.00"),
+        # The winner completes the goal, so the loser sees a non-ACTIVE goal.
+        ("deposit", "30.00", "0.00", "30.00", "30.00"),
+        ("withdraw", "1000.00", "100.00", "30.00", "70.00"),
+        # The winner drains the goal, so the loser sees too little balance.
+        ("withdraw", "1000.00", "30.00", "30.00", "0.00"),
+    ],
+)
+def test_concurrent_duplicate_idempotency_key_only_applies_once(
+    session_factory, make_user, monkeypatch, operation, target, opening, amount, expected
+):
+    """Two retries of one request (same idempotency key) that both pass
+    the pre-check before either commits. Both callers must get the same
+    transaction back, and the money must move exactly once.
     """
     user = make_user()
     setup_session = session_factory()
-    goal = _make_goal(setup_session, user)
+    goal = _make_goal(setup_session, user, target=target)
     goal_id = goal.id
+    if Decimal(opening):
+        LedgerService(setup_session).deposit(user=user, goal_id=goal_id, amount=Decimal(opening))
     setup_session.close()
 
-    txns: list = []
-    lock = threading.Lock()
+    # Hold both threads just after the pre-check so the race always happens.
+    barrier = threading.Barrier(2, timeout=10)
+    first_call = threading.local()
+    original_check = LedgerService._check_idempotent_replay
 
-    def _deposit():
+    def _check_then_wait(self, key, **expected):
+        result = original_check(self, key, **expected)
+        if not getattr(first_call, "done", False):
+            first_call.done = True
+            barrier.wait()
+        return result
+
+    monkeypatch.setattr(LedgerService, "_check_idempotent_replay", _check_then_wait)
+
+    txns: list = []
+    errors: list[Exception] = []
+
+    def _run():
         session = session_factory()
         try:
-            txn = LedgerService(session).deposit(
-                user=user, goal_id=goal_id, amount=Decimal("30.00"), idempotency_key="race-key"
-            )
-            with lock:
-                txns.append(txn.id)
+            method = getattr(LedgerService(session), operation)
+            txn = method(user=user, goal_id=goal_id, amount=Decimal(amount), idempotency_key="race-key")
+            txns.append(txn.id)
+        except Exception as exc:
+            errors.append(exc)
         finally:
             session.close()
 
-    threads = [threading.Thread(target=_deposit) for _ in range(2)]
+    threads = [threading.Thread(target=_run) for _ in range(2)]
     for t in threads:
         t.start()
     for t in threads:
         t.join()
 
-    assert len(set(txns)) == 1  # both threads converge on the same transaction id
+    assert errors == []
+    assert len(txns) == 2
+    assert len(set(txns)) == 1
 
     verify_session = session_factory()
-    final_goal = verify_session.get(Goal, goal_id)
-    assert final_goal.saved_amount == Decimal("30.00")  # applied exactly once
+    assert verify_session.get(Goal, goal_id).saved_amount == Decimal(expected)
     verify_session.close()
+
+
+@pytest.mark.parametrize("difference", ["user", "goal", "amount", "operation"])
+def test_idempotency_key_reuse_for_a_different_request_is_rejected(db_session, make_user, difference):
+    """Keys are globally unique, so replaying on the key alone would hand
+    one user's transaction to another.
+    """
+    user = make_user()
+    goal = _make_goal(db_session, user)
+    service = LedgerService(db_session)
+    service.deposit(user=user, goal_id=goal.id, amount=Decimal("25.00"), idempotency_key="reused-key")
+
+    other_user = make_user() if difference == "user" else user
+    other_goal = _make_goal(db_session, other_user) if difference in ("user", "goal") else goal
+    amount = Decimal("10.00") if difference == "amount" else Decimal("25.00")
+    method = service.withdraw if difference == "operation" else service.deposit
+
+    with pytest.raises(ConflictError):
+        method(user=other_user, goal_id=other_goal.id, amount=amount, idempotency_key="reused-key")

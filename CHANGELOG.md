@@ -1,3 +1,83 @@
+# Changelog — SaveUp
+
+## Unreleased — Phase 1: make it run, and keep it running (2026-12-22)
+
+First execution of the backend against real MySQL 8.0 / Redis 7: migrations apply, `alembic check` is clean,
+**57 tests pass (83 % coverage), stable over repeated runs**, and a live OTP signup works.
+
+### Fixed (found by running it)
+- **Ledger idempotency race:** two concurrent requests with the same `Idempotency-Key` made the loser fail with a raw
+  `IntegrityError` (a 500). The old test hid it because it swallowed thread exceptions. The loser now gets the winner's
+  transaction, including when the winner's commit makes the retry look invalid (goal completed / balance drained).
+- **Idempotency keys leaked across users:** a second user sending the same key received the first user's transaction and
+  their own withdrawal was silently not performed. Keys are now bound to user, goal, type and amount (ledger) and to
+  user, goal and amount (payment orders); a mismatch is a 409. *(Not in the original defect register: logged as DEF-30.)*
+- **Alembic downgrades failed on MySQL** (`DROP INDEX` on an index backing a foreign key). `alembic downgrade base` now works.
+- mypy errors (Decimal vs float return types, unchecked `None`s).
+
+### Added
+- `backend/Dockerfile` (multi-stage, non-root, pinned Python, hash-verified install), `docker-compose.yml`
+  (MySQL, Redis, one-shot migrations, API, optional Adminer), `Makefile`.
+- GitHub Actions CI: ruff, mypy, migration up/check/down/up, pytest + coverage, OpenAPI artefact, pip-audit,
+  compose boot check, Flutter analyze/test/build apk, web lint/build/audit.
+- Pre-commit (ruff, Conventional Commits), PR template, CODEOWNERS template, `docs/branch_protection.md`.
+- `requirements.in` / `requirements-dev.in` with hashed, universal lockfiles; ruff + mypy config (`pyproject.toml`).
+- Tests: concurrent idempotency (4 scenarios), key reuse across user/goal/amount/operation, OpenAPI operation-id
+  uniqueness, payment-order key scoping. Thread exceptions now fail tests. First Flutter unit tests (`app/test`).
+
+### Changed
+- `env.example` → `.env.example` (DB credentials now match compose and the test defaults).
+- `PUT`/`PATCH` on `/users/me` and `/goals/{id}` are separate routes with unique operation IDs (DEF-19).
+- Dependencies pruned to what the code imports (DEF-18); upgraded PyJWT 2.15.0, cryptography 50.0.0, pytest 9.0.3,
+  Next.js 16.5.3 to clear `pip-audit` / `npm audit` findings (both now report none).
+- Removed `dio` and dead commented lines from `pubspec.yaml`.
+
+### Removed
+- Dead code: `idempotency_service.py`, empty `app/utils`, unused `DepositRequest`, `WithdrawalPreviewRequest`,
+  `TransactionSearchParams`, `IDEMPOTENCY_KEY_TTL_SECONDS`.
+
+### Not verified in the build sandbox
+Docker image/compose, the GitHub Actions workflow, pre-commit's commit-msg hook, and everything Flutter
+(`pub.dev` was unreachable): run `flutter pub get` (refreshes `pubspec.lock` after the `dio` removal),
+`flutter analyze` and `flutter test` first.
+
+---
+
+## Unreleased — documentation audit and roadmap (2026-12-21)
+
+Documentation-only change; no application code was modified.
+
+### Added
+- `Dev_Map.md` — the end-to-end roadmap to a production launch: decisions required, an audited
+  defect register (`DEF-01`…`DEF-29`), ten phases with exit criteria, a go/no-go checklist and a
+  critical path.
+- Feature-by-feature **status table** at the top of `docs/requirements.md`.
+- Real READMEs for `app/` (Flutter) and `web/` (Next.js), replacing the framework boilerplate.
+
+### Changed (docs corrected against the code)
+- `docs/api_documentation.md` rewritten from the actual routes/schemas: real request/response
+  shapes (no `{"success": true}` wrapper, full `Goal` returned on create, `/payments/verify` field
+  names, dashboard fields), the real error envelope, pagination, idempotency, admin routes, and
+  what is *not* implemented.
+- `docs/database_schema.md` rewritten from the models/migrations: **MySQL 8** (not PostgreSQL),
+  `BINARY(16)` UUIDs, real columns/enums/constraints/indexes/cascades, and a table of differences
+  from the original draft.
+- `docs/system_design.md` rewritten to describe the system as built (custom OTP, mock providers, no
+  worker, no deployment config) with the original Firebase/Razorpay/FCM/S3 design moved to a
+  clearly-labelled *target architecture* section.
+- Root `README.md`: repository layout and status banner; setup now says `cp env.example .env`
+  (the file has no leading dot); accurate API overview; Redis described correctly (the Redis
+  idempotency service is never called); expanded, blunt "Known limitations".
+
+### Findings recorded (not fixed here — see `Dev_Map.md` §2.3)
+Mobile deposit flow incompatible with the server's signature check; the app's withdrawal-reason codes are rejected by the API; the emergency contact has no page to approve on; `/payments/verify` trusts a
+client-supplied signature; withdrawal-OTP brute-force via unlimited `resend-otp`; unverified
+emergency contacts; no payout rail; Flutter ignores the backend error envelope and races on token
+refresh; stale streaks; dead milestone notifications; Android release configuration is the
+template.
+
+---
+
 # Changelog — SaveUp Backend MVP
 
 This session took the project from an infrastructure skeleton (FastAPI
@@ -108,7 +188,7 @@ emergency-withdrawal flow, RBAC, notifications/achievements/streaks.
 
 - Root `README.md` (was empty) — setup, run, test, migrations, API
   overview, explicit design decisions, and known limitations.
-- `.env.example` (new) documenting every setting.
+- `env.example` (new; note: no leading dot) documenting every setting.
 - Short "implementation status" notes added to `docs/system_design.md`,
   `docs/api_documentation.md`, and `docs/database_schema.md` pointing out
   where the shipped code follows vs. deviates from those design docs
@@ -122,7 +202,7 @@ See root `README.md` for the full walkthrough. Short version:
 cd backend
 python3 -m venv venv && source venv/bin/activate
 pip install -r requirements.txt
-cp .env.example .env
+cp env.example .env
 mysql -u root -p -e "CREATE DATABASE saveup CHARACTER SET utf8mb4;"
 alembic upgrade head
 uvicorn app.main:app --reload --port 8000

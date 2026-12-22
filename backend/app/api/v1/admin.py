@@ -4,7 +4,6 @@ from fastapi import APIRouter, Depends
 from sqlalchemy.orm import Session
 
 from app.core.dependencies import Pagination, get_db, get_pagination, require_admin
-from app.models.user import User
 from app.schemas.admin import (
     AdminUserResponse,
     AdminWithdrawalRejectRequest,

@@ -12,7 +12,6 @@ database/Redis index before running the suite -- see README.md.
 
 import os
 import uuid
-from datetime import date
 
 import pytest
 import redis as redis_lib
@@ -31,7 +30,6 @@ os.environ.setdefault("OTP_DEBUG_EXPOSE", "true")
 TEST_DATABASE_URL = os.environ.get("TEST_DATABASE_URL", os.environ["DATABASE_URL"])
 TEST_REDIS_URL = os.environ.get("TEST_REDIS_URL", os.environ["REDIS_URL"])
 
-import app.models  # noqa: E402  (populates Base.metadata)
 from app.core.database import Base  # noqa: E402
 from app.core.dependencies import get_db  # noqa: E402
 from app.core.redis import get_redis  # noqa: E402

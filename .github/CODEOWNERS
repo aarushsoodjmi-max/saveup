@@ -1,0 +1,8 @@
+# Replace @your-github-handle with the real owner or team, then enable
+# "Require review from Code Owners" in branch protection (see docs/branch_protection.md).
+# * @your-github-handle
+#
+# Paths worth requiring an owner's review on:
+# /backend/app/services/ledger_service.py   @your-github-handle
+# /backend/app/services/payment_*.py        @your-github-handle
+# /backend/alembic/                         @your-github-handle

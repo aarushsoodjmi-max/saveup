@@ -49,10 +49,3 @@ class DashboardSummaryResponse(BaseModel):
     total_withdrawn_amount: Decimal
     pending_kyc_count: int
     pending_withdrawal_count: int
-
-
-class TransactionSearchParams(BaseModel):
-    user_id: UUID | None = None
-    goal_id: UUID | None = None
-    transaction_type: str | None = None
-    status: str | None = None

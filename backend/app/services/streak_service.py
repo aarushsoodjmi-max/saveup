@@ -41,7 +41,7 @@ class StreakService:
             self.db.commit()
             self.db.refresh(streak)
             return streak
-        except Exception:  # noqa: BLE001
+        except Exception:
             logger.exception("Failed to update streak for user %s", user_id)
             self.db.rollback()
             return None

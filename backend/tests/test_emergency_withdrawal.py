@@ -1,9 +1,7 @@
 """Emergency withdrawal state machine for MEDIUM/HARD lock goals."""
 
-from datetime import timedelta
 from decimal import Decimal
 
-from app.core.time_utils import utc_now
 from app.models.goal import Goal
 from app.services.ledger_service import LedgerService
 

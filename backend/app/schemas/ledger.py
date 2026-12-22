@@ -5,21 +5,6 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict, Field
 
 
-class DepositRequest(BaseModel):
-    """Direct/manual deposit (e.g. cash reconciliation, admin credit, or
-    a payment already confirmed out-of-band). Real card/UPI deposits go
-    through ``POST /payments/orders`` + webhook instead.
-    """
-
-    goal_id: UUID
-    amount: Decimal = Field(gt=0, decimal_places=2)
-
-
-class WithdrawalPreviewRequest(BaseModel):
-    goal_id: UUID
-    amount: Decimal = Field(gt=0, decimal_places=2)
-
-
 class AmountRequest(BaseModel):
     """Minimal body for goal-scoped endpoints where the goal id is
     already in the URL path.

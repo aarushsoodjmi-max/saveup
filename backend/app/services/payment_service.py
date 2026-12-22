@@ -24,7 +24,8 @@ from app.schemas.payment import PaymentWebhookPayload
 from app.services.achievement_service import AchievementService
 from app.services.ledger_service import LedgerService
 from app.services.notification_service import NotificationService
-from app.services.payment_provider import PaymentProvider, payment_provider as default_provider
+from app.services.payment_provider import PaymentProvider
+from app.services.payment_provider import payment_provider as default_provider
 from app.services.streak_service import StreakService
 
 logger = logging.getLogger("saveup.payments")
@@ -50,7 +51,7 @@ class PaymentService:
         self, *, user: User, goal_id: UUID, amount: Decimal, idempotency_key: str | None
     ) -> PaymentOrder:
         if idempotency_key:
-            existing = self.payment_repo.get_order_by_idempotency_key(idempotency_key)
+            existing = self._replayed_order(idempotency_key, user.id, goal_id, amount)
             if existing is not None:
                 return existing
 
@@ -80,12 +81,20 @@ class PaymentService:
         except IntegrityError:
             self.db.rollback()
             if idempotency_key:
-                existing = self.payment_repo.get_order_by_idempotency_key(idempotency_key)
+                existing = self._replayed_order(idempotency_key, user.id, goal_id, amount)
                 if existing is not None:
                     return existing
             raise ConflictError("A payment order for this request already exists") from None
 
         self.db.refresh(order)
+        return order
+
+    def _replayed_order(
+        self, idempotency_key: str, user_id: UUID, goal_id: UUID, amount: Decimal
+    ) -> PaymentOrder | None:
+        order = self.payment_repo.get_order_by_idempotency_key(idempotency_key)
+        if order is not None and (order.user_id, order.goal_id, order.amount) != (user_id, goal_id, amount):
+            raise ConflictError("This idempotency key was already used for a different request")
         return order
 
     def get_order_for_user(self, order_id: UUID, user: User) -> PaymentOrder:

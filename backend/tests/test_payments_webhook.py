@@ -122,3 +122,22 @@ def test_webhook_failure_marks_order_failed_without_moving_money(client, make_us
 
     db_session.refresh(goal)
     assert goal.saved_amount == Decimal("0.00")
+
+
+def test_order_idempotency_key_is_not_shared_between_users(client, make_user, auth_headers):
+    responses = []
+    for user in (make_user(), make_user()):
+        goal = client.post(
+            "/api/v1/goals",
+            headers=auth_headers(user),
+            json={"title": "Trip", "category": "Travel", "target_amount": "500.00", "lock_type": "EASY"},
+        ).json()
+        responses.append(
+            client.post(
+                "/api/v1/payments/create-order",
+                headers={**auth_headers(user), "Idempotency-Key": "shared-order-key"},
+                json={"goal_id": goal["id"], "amount": "50.00"},
+            )
+        )
+
+    assert [r.status_code for r in responses] == [201, 409]

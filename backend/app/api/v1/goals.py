@@ -41,7 +41,8 @@ def get_goal(goal_id: UUID, current_user: User = Depends(get_current_user), db: 
     return GoalService(db).get_goal(current_user, goal_id)
 
 
-@router.api_route("/{goal_id}", methods=["PUT", "PATCH"], response_model=GoalResponse)
+@router.put("/{goal_id}", response_model=GoalResponse)
+@router.patch("/{goal_id}", response_model=GoalResponse)
 def update_goal(
     goal_id: UUID,
     payload: GoalUpdateRequest,

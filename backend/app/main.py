@@ -18,11 +18,11 @@ from app.api.v1 import (
     users,
     withdrawals,
 )
+from app.core import redis as redis_module
 from app.core.config import settings
+from app.core.database import engine
 from app.core.error_handlers import register_exception_handlers
 from app.core.middleware import RequestContextMiddleware, configure_logging
-from app.core import redis as redis_module
-from app.core.database import engine
 
 configure_logging(settings.log_level)
 logger = logging.getLogger("saveup.startup")
