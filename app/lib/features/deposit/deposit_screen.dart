@@ -48,18 +48,24 @@ class _DepositState extends ConsumerState<DepositScreen> {
     super.dispose();
   }
 
+  // One deposit attempt = one idempotency key and one order. They survive a
+  // failed attempt so "Try again" can never create a second order, and are
+  // cleared when the person goes back to change the amount or goal.
+  String? _orderKey;
+  PaymentOrder? _order;
+
   Future<void> _confirm() async {
     if (_goal == null) return;
     setState(() { _loading = true; _error = null; });
     try {
-      // 1. Create payment order
-      final order = await ref.read(paymentRepoProvider).createOrder(_goal!.id, _amount);
-      // 2. Verify (mock – passes provider_order_id as signature)
-      await ref.read(paymentRepoProvider).verifyPayment(
-        paymentOrderId: order.id,
-        providerOrderId: order.providerOrderId,
-        providerPaymentId: 'pay_${DateTime.now().millisecondsSinceEpoch}',
-      );
+      final payments = ref.read(paymentRepoProvider);
+      _orderKey ??= ApiClient.newIdempotencyKey();
+      // 1. Create the payment order (replays harmlessly if a retry).
+      _order ??= await payments.createOrder(_goal!.id, _amount, idempotencyKey: _orderKey!);
+      // 2. Ask the server to complete the sandbox payment.
+      await payments.completeSandboxPayment(_order!.id);
+      _orderKey = null;
+      _order = null;
       ref.invalidate(goalsProvider);
       ref.invalidate(dashboardProvider);
       ref.invalidate(transactionsProvider);
@@ -87,7 +93,7 @@ class _DepositState extends ConsumerState<DepositScreen> {
               ? _Confirm(
                   amount: _amount, goal: _goal!, bank: _banks[_bankIdx],
                   loading: _loading, error: _error,
-                  onBack: () => setState(() { _step = _Step.enter; _error = null; }),
+                  onBack: () => setState(() { _step = _Step.enter; _error = null; _orderKey = null; _order = null; }),
                   onConfirm: _confirm,
                 )
               : _Enter(

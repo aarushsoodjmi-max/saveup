@@ -60,3 +60,63 @@ class RequestContextMiddleware(BaseHTTPMiddleware):
             request_id,
         )
         return response
+
+
+class BodySizeLimitMiddleware:
+    """Rejects request bodies over ``max_bytes`` with 413 before they reach
+    a handler. Checks ``Content-Length`` up front and also counts streamed
+    bytes, so a client can't dodge it with chunked encoding. Pure ASGI (not
+    ``BaseHTTPMiddleware``) so it can cut the stream off mid-request.
+    """
+
+    def __init__(self, app: ASGIApp, max_bytes: int):
+        self.app = app
+        self.max_bytes = max_bytes
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+
+        declared = dict(scope["headers"]).get(b"content-length")
+        if declared is not None and declared.isdigit() and int(declared) > self.max_bytes:
+            await self._reject(scope, receive, send)
+            return
+
+        received = 0
+        too_big = False
+
+        async def limited_receive():
+            nonlocal received, too_big
+            message = await receive()
+            if message["type"] == "http.request":
+                received += len(message.get("body", b""))
+                if received > self.max_bytes:
+                    too_big = True
+                    return {"type": "http.request", "body": b"", "more_body": False}
+            return message
+
+        responded = False
+
+        async def tracking_send(message):
+            nonlocal responded
+            if too_big and not responded:
+                return  # swallow whatever the handler tried to say
+            if message["type"] == "http.response.start":
+                responded = True
+            await send(message)
+
+        await self.app(scope, limited_receive, tracking_send)
+        if too_big and not responded:
+            await self._reject(scope, receive, send)
+
+    async def _reject(self, scope, receive, send):
+        body = b'{"success":false,"error":{"code":"PAYLOAD_TOO_LARGE","message":"Request body is too large","details":{}}}'
+        await send(
+            {
+                "type": "http.response.start",
+                "status": 413,
+                "headers": [(b"content-type", b"application/json"), (b"content-length", str(len(body)).encode())],
+            }
+        )
+        await send({"type": "http.response.body", "body": body})

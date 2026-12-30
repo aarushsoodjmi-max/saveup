@@ -12,6 +12,7 @@ class NotificationResponse(BaseModel):
     message: str
     type: str
     is_read: bool
+    deep_link: str | None = None
     created_at: datetime
 
 

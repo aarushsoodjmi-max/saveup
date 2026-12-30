@@ -18,6 +18,10 @@ class WithdrawalRepository:
     def get_by_id(self, request_id: UUID) -> WithdrawalRequest | None:
         return self.db.get(WithdrawalRequest, request_id)
 
+    def get_by_idempotency_key(self, key: str) -> WithdrawalRequest | None:
+        stmt = select(WithdrawalRequest).where(WithdrawalRequest.idempotency_key == key)
+        return self.db.execute(stmt).scalar_one_or_none()
+
     def get_locked(self, request_id: UUID) -> WithdrawalRequest | None:
         stmt = select(WithdrawalRequest).where(WithdrawalRequest.id == request_id).with_for_update()
         return self.db.execute(stmt).scalar_one_or_none()

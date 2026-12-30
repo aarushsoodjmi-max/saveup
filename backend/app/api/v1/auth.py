@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Request
 
 from app.core.config import settings
 from app.core.dependencies import get_current_user, get_db
@@ -43,7 +43,7 @@ def send_otp(payload: SendOTPRequest, redis_client=Depends(get_redis)):
 
 
 @router.post("/verify-otp", response_model=AuthResponse)
-def verify_otp(payload: VerifyOTPRequest, db=Depends(get_db), redis_client=Depends(get_redis)):
+def verify_otp(payload: VerifyOTPRequest, request: Request, db=Depends(get_db), redis_client=Depends(get_redis)):
     RateLimitService(redis_client).hit(
         f"otp_verify:{payload.phone_number}",
         limit=settings.rate_limit_login_per_hour,
@@ -51,7 +51,15 @@ def verify_otp(payload: VerifyOTPRequest, db=Depends(get_db), redis_client=Depen
     )
     otp_service = OTPService(redis_client, provider=sms_provider)
     auth_service = AuthService(db, otp_service)
-    return auth_service.verify_otp_and_authenticate(payload.phone_number, payload.otp, payload.name)
+    return auth_service.verify_otp_and_authenticate(
+        payload.phone_number,
+        payload.otp,
+        payload.name,
+        device_id=payload.device_id,
+        device_name=payload.device_name,
+        platform=payload.platform,
+        ip_address=request.client.host if request.client else None,
+    )
 
 
 @router.post("/refresh", response_model=TokenPair)

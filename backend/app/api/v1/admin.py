@@ -1,19 +1,35 @@
 from uuid import UUID
 
 from fastapi import APIRouter, Depends
+from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from app.core.dependencies import Pagination, get_db, get_pagination, require_admin
+from app.core.exceptions import ConflictError, NotFoundError
+from app.jobs.definitions import JOBS
+from app.jobs.runner import job_health
+from app.models.achievement import Achievement, UserAchievement
+from app.models.user import User
+from app.repositories.achievement_repository import AchievementRepository
 from app.schemas.admin import (
+    AchievementAdminRequest,
+    AchievementAdminResponse,
+    AchievementAdminUpdate,
     AdminUserResponse,
     AdminWithdrawalRejectRequest,
     DashboardSummaryResponse,
+    JobHealthResponse,
     KYCUpdateRequest,
+    ReconciliationExceptionResponse,
+    ReconciliationRunResponse,
+    ReviewFlagResponse,
 )
 from app.schemas.common import PaginatedResponse, build_pagination_meta
 from app.schemas.ledger import TransactionResponse
 from app.schemas.withdrawal import WithdrawalResponse
 from app.services.admin_service import AdminService
+from app.services.fraud_service import FraudService
+from app.services.reconciliation_service import ReconciliationService
 from app.services.withdrawal_service import WithdrawalService
 
 router = APIRouter(prefix="/admin", tags=["Admin"], dependencies=[Depends(require_admin)])
@@ -89,3 +105,96 @@ def admin_approve_withdrawal(request_id: UUID, db: Session = Depends(get_db)):
 @router.post("/withdrawals/{request_id}/reject", response_model=WithdrawalResponse)
 def admin_reject_withdrawal(request_id: UUID, payload: AdminWithdrawalRejectRequest, db: Session = Depends(get_db)):
     return WithdrawalService(db).admin_reject_withdrawal(request_id, payload.rejection_reason)
+
+
+# --- achievements catalogue ---------------------------------------------------------
+
+
+@router.get("/achievements", response_model=list[AchievementAdminResponse])
+def admin_list_achievements(db: Session = Depends(get_db)):
+    return AchievementRepository(db).list_all()
+
+
+@router.post("/achievements", response_model=AchievementAdminResponse, status_code=201)
+def admin_create_achievement(payload: AchievementAdminRequest, db: Session = Depends(get_db)):
+    repo = AchievementRepository(db)
+    if repo.get_by_code(payload.code) is not None:
+        raise ConflictError("An achievement with this code already exists")
+    achievement = Achievement(**payload.model_dump())
+    db.add(achievement)
+    db.commit()
+    db.refresh(achievement)
+    return achievement
+
+
+@router.patch("/achievements/{achievement_id}", response_model=AchievementAdminResponse)
+def admin_update_achievement(achievement_id: UUID, payload: AchievementAdminUpdate, db: Session = Depends(get_db)):
+    """Wording and threshold only; the code and metric are what users' unlocks refer to."""
+    achievement = db.get(Achievement, achievement_id)
+    if achievement is None:
+        raise NotFoundError("Achievement not found")
+    for field, value in payload.model_dump(exclude_unset=True).items():
+        setattr(achievement, field, value)
+    db.commit()
+    db.refresh(achievement)
+    return achievement
+
+
+@router.delete("/achievements/{achievement_id}", status_code=204)
+def admin_delete_achievement(achievement_id: UUID, db: Session = Depends(get_db)):
+    achievement = db.get(Achievement, achievement_id)
+    if achievement is None:
+        raise NotFoundError("Achievement not found")
+    db.query(UserAchievement).filter(UserAchievement.achievement_id == achievement_id).delete()
+    db.delete(achievement)
+    db.commit()
+    return None
+
+
+# --- background jobs ----------------------------------------------------------------
+
+
+@router.get("/jobs", response_model=list[JobHealthResponse])
+def admin_job_health(db: Session = Depends(get_db)):
+    """Last success/failure and lag per background job; ``is_late`` is the alert signal."""
+    return job_health(db, JOBS)
+
+
+# --- reconciliation & review queue -------------------------------------------------------
+
+
+class ResolveRequest(BaseModel):
+    note: str = Field(min_length=3, max_length=500)
+
+
+@router.get("/reconciliation/runs", response_model=list[ReconciliationRunResponse])
+def admin_reconciliation_runs(db: Session = Depends(get_db)):
+    return ReconciliationService(db).list_runs()
+
+
+@router.get("/reconciliation/exceptions", response_model=list[ReconciliationExceptionResponse])
+def admin_reconciliation_exceptions(status: str | None = "OPEN", db: Session = Depends(get_db)):
+    """Differences between the provider's records and ours that nobody has resolved yet."""
+    return ReconciliationService(db).list_exceptions(status)
+
+
+@router.post("/reconciliation/exceptions/{exception_id}/resolve", response_model=ReconciliationExceptionResponse)
+def admin_resolve_exception(
+    exception_id: UUID, payload: ResolveRequest, admin: User = Depends(require_admin), db: Session = Depends(get_db)
+):
+    return ReconciliationService(db).resolve(exception_id, admin_id=admin.id, note=payload.note)
+
+
+@router.get("/review-flags", response_model=list[ReviewFlagResponse])
+def admin_review_flags(status: str | None = "OPEN", db: Session = Depends(get_db)):
+    return FraudService(db).list_flags(status)
+
+
+@router.post("/review-flags/{flag_id}/clear", response_model=ReviewFlagResponse)
+def admin_clear_flag(flag_id: UUID, payload: ResolveRequest, admin: User = Depends(require_admin), db: Session = Depends(get_db)):
+    return FraudService(db).resolve(flag_id, admin_id=admin.id, decision="CLEARED", note=payload.note)
+
+
+@router.post("/review-flags/{flag_id}/block", response_model=ReviewFlagResponse)
+def admin_block_flag(flag_id: UUID, payload: ResolveRequest, admin: User = Depends(require_admin), db: Session = Depends(get_db)):
+    return FraudService(db).resolve(flag_id, admin_id=admin.id, decision="BLOCKED", note=payload.note)

@@ -13,13 +13,14 @@ import '../../widgets/shared_widgets.dart';
 
 enum _Step { enter, confirm, success }
 
-// Withdrawal reason options matching backend enum
+// Codes must match the backend's WithdrawalReason enum (checked in CI by
+// backend/tests/test_contract.py); the second value is only display copy.
 const _reasons = [
-  ('MEDICAL_EMERGENCY', 'Medical Emergency'),
-  ('JOB_LOSS', 'Job Loss'),
-  ('NATURAL_DISASTER', 'Natural Disaster'),
-  ('FAMILY_EMERGENCY', 'Family Emergency'),
-  ('OTHER', 'Other'),
+  ('MEDICAL', 'Medical emergency'),
+  ('FAMILY', 'Family emergency'),
+  ('JOB_LOSS', 'Job loss'),
+  ('EDUCATION', 'Education'),
+  ('OTHER', 'Other (including natural disaster)'),
 ];
 
 class WithdrawalScreen extends ConsumerStatefulWidget {
@@ -36,7 +37,9 @@ class _WithdrawalState extends ConsumerState<WithdrawalScreen> {
   final _notesCtrl = TextEditingController();
   GoalModel? _goal;
   EmergencyContact? _contact;
-  String _reason = 'MEDICAL_EMERGENCY';
+  String _reason = 'MEDICAL';
+  // One request attempt = one key, kept across retries of the same request.
+  String? _requestKey;
   bool _loading = false;
   String? _error;
 
@@ -68,7 +71,9 @@ class _WithdrawalState extends ConsumerState<WithdrawalScreen> {
         amount: _amount,
         reason: _reason,
         reasonNotes: _notesCtrl.text.trim().isNotEmpty ? _notesCtrl.text.trim() : null,
+        idempotencyKey: _requestKey ??= ApiClient.newIdempotencyKey(),
       );
+      _requestKey = null;
       ref.invalidate(goalsProvider);
       ref.invalidate(dashboardProvider);
       ref.invalidate(transactionsProvider);
@@ -446,8 +451,10 @@ class _Enter extends StatelessWidget {
                       ...contacts.map((c) {
                         final sel = selectedContact?.id == c.id;
                         return GestureDetector(
-                          onTap: () => onContact(c),
-                          child: Container(
+                          onTap: c.isUsable ? () => onContact(c) : null,
+                          child: Opacity(
+                            opacity: c.isUsable ? 1 : 0.5,
+                            child: Container(
                             margin: const EdgeInsets.only(bottom: 8),
                             padding: const EdgeInsets.all(14),
                             decoration: BoxDecoration(
@@ -493,6 +500,16 @@ class _Enter extends StatelessWidget {
                                         fontSize: 10,
                                       ),
                                     ),
+                                    if (!c.isUsable)
+                                      Text(
+                                        c.isVerified
+                                            ? 'Verified. Available after a short safety waiting period.'
+                                            : 'Not verified yet. Verify this contact in Profile.',
+                                        style: const TextStyle(
+                                          color: AppColors.white25,
+                                          fontSize: 10,
+                                        ),
+                                      ),
                                   ],
                                 ),
                               ),
@@ -513,6 +530,7 @@ class _Enter extends StatelessWidget {
                                 ),
                               ),
                             ]),
+                          ),
                           ),
                         );
                       }),

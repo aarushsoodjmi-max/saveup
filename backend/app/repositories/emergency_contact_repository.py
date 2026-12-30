@@ -22,6 +22,9 @@ class EmergencyContactRepository:
         )
         return self.db.execute(stmt).scalar_one_or_none()
 
+    def get_by_id(self, contact_id: UUID) -> EmergencyContact | None:
+        return self.db.get(EmergencyContact, contact_id)
+
     def list_for_user(self, user_id: UUID) -> list[EmergencyContact]:
         stmt = select(EmergencyContact).where(EmergencyContact.user_id == user_id).order_by(
             EmergencyContact.created_at.desc()

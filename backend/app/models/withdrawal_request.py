@@ -75,7 +75,13 @@ class WithdrawalRequest(Base):
     # the same way login OTPs are (HMAC-SHA256 with a server pepper).
     otp_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
     otp_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # Wrong codes over the whole life of the request. Never reset by a
+    # resend; reaching the cap locks the request.
     otp_attempts: Mapped[int] = mapped_column(default=0, nullable=False)
+    otp_resend_count: Mapped[int] = mapped_column(default=0, nullable=False)
+    otp_last_sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    locked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    idempotency_key: Mapped[str | None] = mapped_column(String(128), unique=True, nullable=True)
 
     cooldown_ends_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 

@@ -5,27 +5,25 @@ import 'api_client.dart';
 class PaymentRepository {
   final _api = ApiClient();
 
-  Future<PaymentOrder> createOrder(String goalId, double amount) async {
-    final data = await _api.post(ApiConstants.createOrder, {
-      'goal_id': goalId,
-      'amount': amount,
-    });
+  /// [idempotencyKey] identifies one deposit attempt; reuse it when retrying
+  /// so a flaky network can never create two orders.
+  Future<PaymentOrder> createOrder(
+    String goalId,
+    double amount, {
+    required String idempotencyKey,
+  }) async {
+    final data = await _api.post(
+      ApiConstants.createOrder,
+      {'goal_id': goalId, 'amount': amount.toStringAsFixed(2)},
+      idempotencyKey: idempotencyKey,
+    );
     return PaymentOrder.fromJson(data);
   }
 
-  /// Verifies a payment with the mock provider.
-  /// For the mock, signature = provider_order_id (from the backend's mock
-  /// payment_provider.py which accepts any signature).
-  Future<Map<String, dynamic>> verifyPayment({
-    required String paymentOrderId,
-    required String providerOrderId,
-    required String providerPaymentId,
-  }) async {
-    final data = await _api.post(ApiConstants.verifyPayment, {
-      'payment_order_id': paymentOrderId,
-      'provider_payment_id': providerPaymentId,
-      'signature': providerOrderId, // mock accepts anything
-    });
-    return Map<String, dynamic>.from(data);
+  /// Sandbox only: asks the server to complete the payment for this order.
+  /// (There is no client-side signature; the server decides.)
+  Future<PaymentOrder> completeSandboxPayment(String orderId) async {
+    final data = await _api.post(ApiConstants.sandboxComplete(orderId), {});
+    return PaymentOrder.fromJson(data);
   }
 }

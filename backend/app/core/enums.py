@@ -7,6 +7,8 @@ service layer and gives Pydantic schemas a single source of truth.
 
 from enum import Enum
 
+from app.core.config import settings
+
 
 class Role(str, Enum):
     USER = "USER"
@@ -24,6 +26,7 @@ class GoalStatus(str, Enum):
     PAUSED = "PAUSED"
     COMPLETED = "COMPLETED"
     ARCHIVED = "ARCHIVED"
+    RELEASED = "RELEASED"  # completed, and the money has been taken out
 
 
 class LockType(str, Enum):
@@ -69,6 +72,8 @@ class PaymentOrderStatus(str, Enum):
     PAID = "PAID"
     FAILED = "FAILED"
     EXPIRED = "EXPIRED"
+    NEEDS_REFUND = "NEEDS_REFUND"  # captured but could not be credited
+    REFUNDED = "REFUNDED"
 
 
 class PaymentAttemptStatus(str, Enum):
@@ -94,10 +99,10 @@ class AchievementMetric(str, Enum):
 
 # Lock type -> cooling-off period (hours) applied to emergency withdrawals.
 # EASY has no cooldown (only emergency contact approval is required).
-LOCK_TYPE_COOLDOWN_HOURS: dict[str, int] = {
+LOCK_TYPE_COOLDOWN_HOURS: dict[str, float] = {
     LockType.EASY.value: 0,
-    LockType.MEDIUM.value: 24,
-    LockType.HARD.value: 72,
+    LockType.MEDIUM.value: settings.medium_lock_cooldown_hours,
+    LockType.HARD.value: settings.hard_lock_cooldown_hours,
 }
 
 # Lock types for which an approved-but-not-yet-completed withdrawal can

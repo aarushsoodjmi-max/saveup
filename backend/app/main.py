@@ -3,26 +3,33 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 
 from app.api.v1 import (
+    account,
     achievements,
     admin,
     auth,
+    auto_save,
+    calendar,
     challenges,
     dashboard,
     emergency_contacts,
     goals,
+    meta,
     notifications,
     payments,
+    public_approvals,
     transactions,
     users,
     withdrawals,
 )
+from app.api.v1 import settings as settings_api
 from app.core import redis as redis_module
 from app.core.config import settings
 from app.core.database import engine
 from app.core.error_handlers import register_exception_handlers
-from app.core.middleware import RequestContextMiddleware, configure_logging
+from app.core.middleware import BodySizeLimitMiddleware, RequestContextMiddleware, configure_logging
 
 configure_logging(settings.log_level)
 logger = logging.getLogger("saveup.startup")
@@ -68,6 +75,7 @@ app.add_middleware(
     allow_headers=["*"],
 )
 app.add_middleware(RequestContextMiddleware)
+app.add_middleware(BodySizeLimitMiddleware, max_bytes=settings.max_request_body_bytes)
 
 # --- Exception handlers ---
 register_exception_handlers(app)
@@ -85,6 +93,12 @@ app.include_router(notifications.router, prefix=API_PREFIX)
 app.include_router(achievements.router, prefix=API_PREFIX)
 app.include_router(challenges.router, prefix=API_PREFIX)
 app.include_router(dashboard.router, prefix=API_PREFIX)
+app.include_router(public_approvals.router, prefix=API_PREFIX)
+app.include_router(settings_api.router, prefix=API_PREFIX)
+app.include_router(calendar.router, prefix=API_PREFIX)
+app.include_router(auto_save.router, prefix=API_PREFIX)
+app.include_router(account.router, prefix=API_PREFIX)
+app.include_router(meta.router, prefix=API_PREFIX)
 app.include_router(admin.router, prefix=API_PREFIX)
 
 
@@ -93,25 +107,39 @@ def root():
     return {"message": "SaveUp API is running 🚀", "version": settings.app_version}
 
 
-@app.get("/health")
-def health_check():
-    """Liveness + dependency check: verifies the app can actually reach
-    MySQL and Redis, not just that the process is up.
-    """
+def _dependency_status() -> tuple[bool, bool]:
     db_ok = True
     try:
         with engine.connect() as connection:
             connection.exec_driver_sql("SELECT 1")
     except Exception:
         db_ok = False
+    return db_ok, redis_module.ping()
 
-    redis_ok = redis_module.ping()
 
-    status = "ok" if (db_ok and redis_ok) else "degraded"
-    return {
-        "status": status,
-        "database": "up" if db_ok else "down",
-        "redis": "up" if redis_ok else "down",
-        "version": settings.app_version,
-        "environment": settings.environment,
-    }
+@app.get("/health/live")
+def health_live():
+    """Liveness: the process is up and serving. Never touches dependencies,
+    so an orchestrator doesn't restart the API just because MySQL blipped.
+    """
+    return {"status": "alive"}
+
+
+@app.get("/health/ready")
+@app.get("/health", include_in_schema=False)
+def health_ready():
+    """Readiness: MySQL and Redis are reachable. Returns 503 when either
+    is down so load balancers stop routing traffic here.
+    """
+    db_ok, redis_ok = _dependency_status()
+    healthy = db_ok and redis_ok
+    return JSONResponse(
+        status_code=200 if healthy else 503,
+        content={
+            "status": "ok" if healthy else "degraded",
+            "database": "up" if db_ok else "down",
+            "redis": "up" if redis_ok else "down",
+            "version": settings.app_version,
+            "environment": settings.environment,
+        },
+    )

@@ -1,6 +1,67 @@
 # SaveUp Requirements Document
 Version: 2.0
 
+> ## Implementation status (audited 2026-12-21)
+>
+> The requirements below are the **product intent** and are unchanged. This table records what the
+> repository actually delivers, verified by reading the code (nothing has been run end to end).
+> Legend: ✅ built · 🟡 partial · ⚠️ built but defective · ❌ not built. "App" = Flutter client.
+> `DEF-xx` / `Dxx` refer to `Dev_Map.md`. Scope for v1.0 is decided in `Dev_Map.md` §1 (D2, D6).
+
+| § | Requirement | Backend | App | Notes |
+|---|---|---|---|---|
+| 3 | Mobile-number login + OTP | ✅ | ✅ | Own OTP implementation; SMS provider is a mock (OTP only in server log / `debug_otp`) |
+| 3 | Device verification | ❌ | ❌ | No `devices` table |
+| 3 | Session management | 🟡 | ⚠️ | Rotating refresh tokens; no device list/revoke. App refresh is racy (DEF-08) |
+| 3 | Profile: name, email, DOB | ✅ | ❌ | API supports editing; the app only displays. DOB (18+) never collected at signup (DEF-17) |
+| 3 | Profile picture | ❌ | ❌ | URL string field only; no upload |
+| 4 | Dashboard: total savings, active/completed goals, unread notifications | ✅ | ✅ | |
+| 4 | Dashboard: current streak | ⚠️ | ✅ | Value can be stale (DEF-11) |
+| 4 | Dashboard: monthly savings, upcoming deadlines | ❌ | ❌ | |
+| 4 | Dashboard: recent transactions, goal progress cards | 🟡 | ✅ | Via `/transactions` and `/goals` (app shows ACTIVE goals, page 1 only — DEF-14) |
+| 5 | Create goals, all listed fields | ✅ | 🟡 | Icon/image = URL string, no upload; category is free text |
+| 5 | Edit / pause / resume / archive goal | ✅ | ❌ | No UI (DEF-29) |
+| 5 | Delete goal (only if balance is zero) | ✅ | ❌ | No UI |
+| 5 | Goal status Active/Completed/Paused/Archived | ✅ | 🟡 | Completed set automatically on reaching target |
+| 6 | Deposit via UPI / debit card / net banking | ❌ | ❌ | Mock gateway only; no real payment methods (D1, D4) |
+| 6 | Instant / manual deposit, deposit history | ⚠️ | ⚠️ | Flow implemented but app↔server signature contract broken (DEF-01) |
+| 6 | Auto-save weekly / monthly | ❌ | ❌ | Not started; needs scheduler + mandates (`Dev_Map.md` 3A) |
+| 6 | Suggested deposit amounts | — | ✅ | Quick-amount chips in app |
+| 7 | Locked savings until goal reached or emergency approval | 🟡 | 🟡 | Locks enforced for MEDIUM/HARD only; **no release path on goal completion** (DEF-12) |
+| 8 | Lock difficulty Easy/Medium/Hard | ⚠️ | ⚠️ | **Deviation:** Easy = instant withdrawal, no contact approval (D3). Medium 24 h / Hard 72 h; Hard irrevocable after approval. App copy says Medium 48 h and Hard "cannot withdraw" (DEF-28) |
+| 9 | Emergency withdrawal flow (reason, amount, contact OTP, cooldown, release) | ⚠️ | ⚠️ | State machine built; app reason codes rejected (DEF-26); contact has no approval page (DEF-27); OTP brute-forceable (DEF-03); release moves no real money (DEF-06) |
+| 9 | Emergency contact | 🟡 | ✅ | Never verified; can equal user's own number (DEF-04) |
+| 9 | Withdrawal history, notifications | 🟡 | 🟡 | API lists requests; notifications are in-app rows only |
+| 10 | Savings streak (daily) | ⚠️ | 🟡 | Updated on deposit only (DEF-11) |
+| 10 | Weekly / monthly streak | ❌ | ❌ | |
+| 11 | Savings calendar | ❌ | ❌ | No endpoint/UI |
+| 12 | Achievements | 🟡 | ❌ | Engine for total-saved / streak / goals-completed; **no seed catalogue**, no "one year on SaveUp" metric, no UI |
+| 13 | Milestones 25/50/75/100 % (animation, badge, notification) | ❌ | ❌ | `notify_goal_milestone` exists but is never called (DEF-13) |
+| 14 | Challenges | ❌ | ❌ | `/challenges` is a stub |
+| 15 | Levels / XP | ❌ | ❌ | |
+| 16 | Notifications: deposit success, goal completed, withdrawal updates, achievement unlocked | ✅ | ❌ | In-app records created; no inbox UI, dashboard bell inert |
+| 16 | Reminders (deposit/weekly/monthly/deadline), streak warning | ❌ | ❌ | Needs scheduler (`Dev_Map.md` 3B) |
+| 16 | Push delivery | ❌ | ❌ | Mock provider; no FCM, no device tokens |
+| 17 | Transaction history (deposits, withdrawals, refunds) | ✅ | 🟡 | Filters: goal, type. No date filter; refunds have no API route; failed payments aren't listed |
+| 18 | Goal / achievement sharing | ❌ | ❌ | |
+| 19 | Friends, leaderboards (future) | ❌ | ❌ | |
+| 20 | Profile: KYC status | 🟡 | ✅ | Display + admin-manual changes; no documents or provider |
+| 20 | Profile: bank account, PAN | ❌ | ❌ | Not modelled; no beneficiary/payout (DEF-06) |
+| 20 | Profile: saved goals, achievement collection | 🟡 | ❌ | |
+| 21 | Settings: dark/light, PIN, biometric, change phone, notification settings, delete account | ❌ | ❌ | App is dark-only; profile menu rows are inert (DEF-15). No `PUT /settings` |
+| 22 | Security: OTP auth, session expiry | ✅ | ✅ | 15 min access / 30 day refresh |
+| 22 | Encrypted APIs / secure payment flow | ❌ | ❌ | No HTTPS config; app uses cleartext `http://` (DEF-16); payment flow mocked |
+| 22 | Fraud detection (future) | ❌ | ❌ | |
+| 23 | Admin: user mgmt, KYC verification, transaction monitoring, withdrawal review, dashboard | ✅ | ❌ | API only, no UI; no first-admin bootstrap |
+| 23 | Admin: goal management, reports, analytics, support tickets | ❌ | ❌ | |
+| 24 | Premium features (future) | ❌ | ❌ | |
+
+**Not in the requirements but needed for a real launch** (tracked in `Dev_Map.md`): payout rail,
+KYC/AML provider, regulatory structure, account deletion, legal pages, store listing, CI/CD,
+monitoring, backups, security testing.
+
+---
+
 ---
 
 # 1. Overview
@@ -482,4 +543,4 @@ Phase 3
 - Leaderboards
 - Premium
 - Family Savings
-- Group Goals
+- Group Goals

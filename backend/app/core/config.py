@@ -1,7 +1,18 @@
 from functools import lru_cache
 
-from pydantic import field_validator
+from pydantic import field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+from sqlalchemy.engine import make_url
+
+# Values shipped in the repo or in .env.example. Production must never run with them.
+PLACEHOLDER_SECRETS = {
+    "CHANGE_ME_IN_PRODUCTION_super_secret_key",
+    "CHANGE_ME_OTP_PEPPER",
+    "CHANGE_ME_PAYMENT_WEBHOOK_SECRET",
+    "CHANGE_ME_APPROVAL_LINK_SECRET",
+}
+WEAK_DB_PASSWORDS = {"", "password", "root", "saveup", "sample_password", "saveup_dev_password"}
+MIN_SECRET_LENGTH = 32
 
 
 class Settings(BaseSettings):
@@ -9,7 +20,7 @@ class Settings(BaseSettings):
     app_name: str = "SaveUp API"
     app_version: str = "1.0.0"
     environment: str = "development"  # development | testing | production
-    debug: bool = True
+    debug: bool = False
     api_v1_prefix: str = "/api/v1"
 
     # --- Database ---
@@ -35,7 +46,49 @@ class Settings(BaseSettings):
     # Only relevant outside production: echoes the generated OTP back in
     # the send-otp response so the API can be exercised without a real
     # SMS provider.
-    otp_debug_expose: bool = True
+    otp_debug_expose: bool = False
+
+    # --- Emergency withdrawals (DEF-03 / DEF-04 / DEF-27) ---
+    # Max times the owner can re-send the approval code for one request.
+    withdrawal_otp_max_resends: int = 3
+    withdrawal_otp_resend_cooldown_seconds: int = 60
+    # Wrong codes across *all* codes issued for one request before it locks.
+    withdrawal_otp_max_total_failures: int = 5
+    # Per-IP and per-request throttles on the public approve/reject endpoints.
+    approval_attempts_per_request_per_hour: int = 20
+    approval_attempts_per_ip_per_hour: int = 60
+    # Signed link texted to the emergency contact, and how long it works.
+    approval_link_secret: str = "CHANGE_ME_APPROVAL_LINK_SECRET"
+    approval_link_ttl_hours: int = 48
+    public_web_url: str = "http://localhost:3000"
+    # A contact can only be used this long after it was added.
+    emergency_contact_activation_hours: float = 24
+    emergency_contact_max_per_user: int = 5
+    # Cooling-off periods for emergency withdrawals.
+    medium_lock_cooldown_hours: float = 24
+    hard_lock_cooldown_hours: float = 72
+
+    # --- Auto-save ---
+    auto_save_run_hour_local: int = 9
+    auto_save_max_failures: int = 3
+    auto_save_retry_minutes: str = "5,30,120"  # backoff between attempts
+    # A run more than this late is recorded as MISSED rather than deposited.
+    auto_save_missed_grace_hours: int = 24
+    auto_save_max_plans_per_user: int = 10
+
+    # --- Account deletion ---
+    account_deletion_cooloff_days: int = 7
+
+    # --- Background jobs ---
+    job_lock_ttl_seconds: int = 600
+
+    # --- Refresh tokens ---
+    # A just-rotated token presented again within this window is treated
+    # as a client retry (e.g. parallel requests), not as theft.
+    refresh_reuse_grace_seconds: int = 10
+
+    # --- Request hygiene ---
+    max_request_body_bytes: int = 65536
 
     # --- Rate limiting (Redis token counters) ---
     rate_limit_otp_per_hour: int = 5
@@ -51,8 +104,34 @@ class Settings(BaseSettings):
     ledger_retry_max_attempts: int = 3
     ledger_retry_base_backoff_seconds: float = 0.05
 
+    # --- Money mode (decision D1) ---
+    # "simulated": a savings *tracker*; balances are not real money and every
+    # surface says so. "real" would need a licensed structure, a payment
+    # gateway, payouts and KYC that this codebase does not have yet, so the
+    # API refuses to start in that mode rather than pretend.
+    money_mode: str = "simulated"
+    practice_mode_label: str = "Practice mode: not real money"
+
+    # --- Limits by KYC tier (INR). Generous in simulated mode; set for real. ---
+    limit_single_deposit_pending: int = 25_000
+    limit_single_deposit_verified: int = 200_000
+    limit_monthly_deposit_pending: int = 50_000
+    limit_monthly_deposit_verified: int = 1_000_000
+
+    # --- Fraud controls ---
+    withdrawal_requests_per_day: int = 3
+    # A request using a contact that only just became usable is held for review.
+    new_contact_review_hours: int = 72
+
+    # --- Payments hardening ---
+    # The legacy client-asserted callback. Off: the server decides (DEF-02).
+    payment_legacy_verify_enabled: bool = False
+
     # --- Mock payment provider ---
     payment_webhook_secret: str = "CHANGE_ME_PAYMENT_WEBHOOK_SECRET"
+    # Lets the signed-in app ask the *server* to complete a mock payment
+    # (POST /payments/orders/{id}/sandbox-complete). Refused in production.
+    payment_sandbox_enabled: bool = False
 
     # --- CORS ---
     cors_origins: str = "http://localhost:3000,http://localhost:8080"
@@ -70,6 +149,61 @@ class Settings(BaseSettings):
     @classmethod
     def _normalize_environment(cls, value: str) -> str:
         return value.strip().lower()
+
+    @model_validator(mode="after")
+    def _money_mode_is_supported(self) -> "Settings":
+        if self.money_mode not in ("simulated", "real"):
+            raise ValueError("MONEY_MODE must be 'simulated' or 'real'")
+        if self.money_mode == "real":
+            raise ValueError(
+                "MONEY_MODE=real is not supported yet: there is no licensed structure, payment gateway, payout "
+                "rail or KYC provider behind it. See docs/real_money_checklist.md"
+            )
+        return self
+
+    @model_validator(mode="after")
+    def _refuse_unsafe_production(self) -> "Settings":
+        """Fail closed: a production process must not start with
+        development defaults.
+        """
+        if not self.is_production:
+            return self
+
+        problems: list[str] = []
+        for name in ("jwt_secret_key", "otp_hash_secret", "payment_webhook_secret", "approval_link_secret"):
+            value = getattr(self, name)
+            if value in PLACEHOLDER_SECRETS:
+                problems.append(f"{name.upper()} is still the placeholder value")
+            elif len(value) < MIN_SECRET_LENGTH:
+                problems.append(f"{name.upper()} must be at least {MIN_SECRET_LENGTH} characters")
+        if len({self.jwt_secret_key, self.otp_hash_secret, self.payment_webhook_secret, self.approval_link_secret}) < 4:
+            problems.append("JWT_SECRET_KEY, OTP_HASH_SECRET, PAYMENT_WEBHOOK_SECRET and APPROVAL_LINK_SECRET must all differ")
+        if self.debug:
+            problems.append("DEBUG must be false")
+        if self.otp_debug_expose:
+            problems.append("OTP_DEBUG_EXPOSE must be false")
+        if self.payment_sandbox_enabled and self.money_mode != "simulated":
+            problems.append("PAYMENT_SANDBOX_ENABLED is only allowed with MONEY_MODE=simulated")
+        if self.payment_legacy_verify_enabled:
+            problems.append("PAYMENT_LEGACY_VERIFY_ENABLED must be false")
+        if any("localhost" in o or "127.0.0.1" in o for o in self.cors_origin_list):
+            problems.append("CORS_ORIGINS must not contain localhost")
+        if not self.public_web_url.startswith("https://"):
+            problems.append("PUBLIC_WEB_URL must be an https:// URL")
+        try:
+            password = make_url(self.database_url).password or ""
+        except Exception:
+            password = ""
+        if password in WEAK_DB_PASSWORDS or len(password) < 12:
+            problems.append("DATABASE_URL must use a strong, non-default password")
+        if self.medium_lock_cooldown_hours < 24 or self.hard_lock_cooldown_hours < 72:
+            problems.append("lock cooldown hours must not be shortened below 24 (MEDIUM) / 72 (HARD)")
+        if self.emergency_contact_activation_hours < 24:
+            problems.append("EMERGENCY_CONTACT_ACTIVATION_HOURS must be at least 24")
+
+        if problems:
+            raise ValueError("Unsafe production configuration: " + "; ".join(problems))
+        return self
 
     @property
     def cors_origin_list(self) -> list[str]:

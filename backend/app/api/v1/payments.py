@@ -3,7 +3,9 @@ from uuid import UUID
 from fastapi import APIRouter, Depends
 from sqlalchemy.orm import Session
 
-from app.core.dependencies import get_current_user, get_db, get_idempotency_key
+from app.core.config import settings
+from app.core.dependencies import get_current_user, get_db, require_idempotency_key
+from app.core.exceptions import NotFoundError
 from app.models.user import User
 from app.schemas.payment import (
     CreatePaymentOrderRequest,
@@ -21,7 +23,7 @@ def create_payment_order(
     payload: CreatePaymentOrderRequest,
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
-    idempotency_key: str | None = Depends(get_idempotency_key),
+    idempotency_key: str = Depends(require_idempotency_key),
 ):
     return PaymentService(db).create_order(
         user=current_user,
@@ -37,13 +39,19 @@ def verify_payment(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    """Client-side checkout-completion callback. Internally reuses the
+    """Deprecated for the sandbox flow (use ``sandbox-complete``); to be
+    removed with Phase 4's real PSP integration (DEF-02).
+
+    Client-side checkout-completion callback. Internally reuses the
     exact same signature-verified, idempotent code path as the webhook
     (:meth:`PaymentService.process_webhook`) so a deposit can never be
     double-applied regardless of whether it arrives via this endpoint,
     the webhook, or both (duplicate delivery is common with real
     gateways).
     """
+    if not settings.payment_legacy_verify_enabled:
+        # A client asserting that its own payment succeeded is not evidence (DEF-02).
+        raise NotFoundError("Not found")
     service = PaymentService(db)
     order = service.get_order_for_user(payload.payment_order_id, current_user)
     webhook_payload = PaymentWebhookPayload(
@@ -55,6 +63,17 @@ def verify_payment(
     )
     attempt = service.process_webhook(webhook_payload)
     return {"status": attempt.status, "payment_order_id": str(order.id)}
+
+
+@router.post("/orders/{order_id}/sandbox-complete", response_model=PaymentOrderResponse)
+def sandbox_complete_order(
+    order_id: UUID, current_user: User = Depends(get_current_user), db: Session = Depends(get_db)
+):
+    """Sandbox only (404 unless ``PAYMENT_SANDBOX_ENABLED``): asks the server
+    to complete the caller's mock payment. Replaces the client-computed
+    signature that ``/verify`` used to require.
+    """
+    return PaymentService(db).sandbox_complete(order_id, current_user)
 
 
 @router.post("/webhook")

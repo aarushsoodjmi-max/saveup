@@ -61,10 +61,22 @@ class GoalRepository {
     return GoalModel.fromJson(data);
   }
 
-  Future<TxnModel> withdrawFromEasyGoal(String id, double amount) async {
+  /// Takes the full balance out of a COMPLETED goal and closes it (any lock type).
+  Future<TxnModel> release(String id, {String? idempotencyKey}) async {
+    final data = await _api.post(
+      ApiConstants.goalRelease(id),
+      {},
+      idempotencyKey: idempotencyKey ?? ApiClient.newIdempotencyKey(),
+    );
+    return TxnModel.fromJson(data);
+  }
+
+  /// Pass the same [idempotencyKey] when retrying the same withdrawal.
+  Future<TxnModel> withdrawFromEasyGoal(String id, double amount, {String? idempotencyKey}) async {
     final data = await _api.post(
       ApiConstants.goalWithdraw(id),
-      {'amount': amount},
+      {'amount': amount.toStringAsFixed(2)},
+      idempotencyKey: idempotencyKey ?? ApiClient.newIdempotencyKey(),
     );
     return TxnModel.fromJson(data);
   }

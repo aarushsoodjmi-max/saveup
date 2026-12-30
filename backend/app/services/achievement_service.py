@@ -14,10 +14,13 @@ from uuid import UUID
 
 from sqlalchemy.orm import Session
 
+from app.core.time_utils import ensure_aware, utc_now
 from app.models.achievement import Achievement
+from app.models.user import User
 from app.repositories.achievement_repository import AchievementRepository
 from app.repositories.goal_repository import GoalRepository
 from app.repositories.streak_repository import StreakRepository
+from app.repositories.transaction_repository import TransactionRepository
 from app.services.notification_service import NotificationService
 
 logger = logging.getLogger("saveup.achievements")
@@ -29,6 +32,7 @@ class AchievementService:
         self.repo = AchievementRepository(db)
         self.goal_repo = GoalRepository(db)
         self.streak_repo = StreakRepository(db)
+        self.transaction_repo = TransactionRepository(db)
         self.notification_service = notification_service or NotificationService(db)
 
     def evaluate_and_unlock_for_user(self, user_id: UUID) -> list[Achievement]:
@@ -37,11 +41,18 @@ class AchievementService:
             goals_completed = self.goal_repo.count_completed_for_user(user_id)
             streak = self.streak_repo.get_for_user(user_id)
             streak_days = streak.current_streak if streak else 0
+            best_streak = streak.best_streak if streak else 0
+
+            user = self.db.get(User, user_id)
+            account_age_days = (utc_now() - ensure_aware(user.created_at)).days if user else 0
+            deposit_count = self.transaction_repo.count_successful_deposits_for_user(user_id)
 
             metric_values: dict[str, Decimal] = {
                 "TOTAL_SAVED": total_saved,
-                "STREAK_DAYS": Decimal(streak_days),
+                "STREAK_DAYS": Decimal(max(streak_days, best_streak)),
                 "GOALS_COMPLETED": Decimal(goals_completed),
+                "DEPOSIT_COUNT": Decimal(deposit_count),
+                "ACCOUNT_AGE_DAYS": Decimal(account_age_days),
             }
 
             newly_unlocked: list[Achievement] = []

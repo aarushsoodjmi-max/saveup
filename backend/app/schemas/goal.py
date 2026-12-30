@@ -82,3 +82,7 @@ class GoalResponse(BaseModel):
     updated_at: datetime
     remaining_amount: Decimal
     progress_percentage: float
+    released_at: datetime | None = None
+    # Filled in by the API using the person's timezone (see goal_insights).
+    days_left: int | None = None
+    off_track: bool = False

@@ -13,7 +13,11 @@ from uuid import UUID
 
 from sqlalchemy.orm import Session
 
+from app.core.time_utils import utc_now
+from app.core.timezones import local_minutes
 from app.models.notification import Notification
+from app.models.user_settings import UserSettings
+from app.repositories.device_repository import DeviceRepository
 from app.repositories.notification_repository import NotificationRepository
 from app.services.push_provider import PushProvider
 from app.services.push_provider import push_provider as default_push_provider
@@ -27,17 +31,63 @@ class NotificationService:
         self.repo = NotificationRepository(db)
         self.push = push
 
-    def notify(self, *, user_id: UUID, title: str, message: str, type_: str) -> Notification | None:
+    # Which per-type switch (if any) governs each notification type. Withdrawal
+    # and system/security alerts have none: they can't be turned off.
+    PREFERENCE_FOR_TYPE = {
+        "REMINDER": "notify_reminders",
+        "GOAL": "notify_goals",
+        "PAYMENT": "notify_payments",
+        "ACHIEVEMENT": "notify_achievements",
+    }
+
+    def notify(
+        self,
+        *,
+        user_id: UUID,
+        title: str,
+        message: str,
+        type_: str,
+        deep_link: str | None = None,
+    ) -> Notification | None:
+        """Records the notification in the inbox and pushes it to the person's
+        devices, subject to their preferences.
+
+        - A switched-off *reminder* is not created at all (it is noise).
+        - Other switched-off types still land in the inbox but are not pushed.
+        - Quiet hours hold back pushes (not the inbox), except for withdrawal/system alerts.
+        """
         try:
-            notification = Notification(user_id=user_id, title=title, message=message, type=type_)
+            prefs = self.db.get(UserSettings, user_id)
+            preference = self.PREFERENCE_FOR_TYPE.get(type_)
+            enabled = True if preference is None or prefs is None else getattr(prefs, preference)
+            if type_ == "REMINDER" and not enabled:
+                return None
+
+            notification = Notification(user_id=user_id, title=title, message=message, type=type_, deep_link=deep_link)
             self.repo.create(notification)
             self.db.commit()
-            self.push.send(str(user_id), title, message)
+
+            if enabled and not self._in_quiet_hours(prefs, type_):
+                tokens = DeviceRepository(self.db).push_tokens_for_user(user_id)
+                data = {"deep_link": deep_link} if deep_link else None
+                self.push.send(str(user_id), title, message, tokens=tokens, data=data)
             return notification
         except Exception:
             logger.exception("Failed to create/send notification for user %s", user_id)
             self.db.rollback()
             return None
+
+    @staticmethod
+    def _in_quiet_hours(prefs: UserSettings | None, type_: str) -> bool:
+        if prefs is None or prefs.quiet_hours_start is None or prefs.quiet_hours_end is None:
+            return False
+        if type_ in ("WITHDRAWAL", "SYSTEM"):
+            return False
+        now = local_minutes(utc_now(), prefs.timezone)
+        start, end = prefs.quiet_hours_start, prefs.quiet_hours_end
+        if start == end:
+            return False
+        return start <= now < end if start < end else (now >= start or now < end)
 
     def notify_deposit(self, *, user_id: UUID, goal_title: str, amount: Decimal) -> None:
         self.notify(
@@ -47,20 +97,24 @@ class NotificationService:
             type_="PAYMENT",
         )
 
-    def notify_goal_milestone(self, *, user_id: UUID, goal_title: str, progress_percentage: float) -> None:
+    def notify_goal_milestone(
+        self, *, user_id: UUID, goal_title: str, progress_percentage: float, deep_link: str | None = None
+    ) -> None:
         self.notify(
             user_id=user_id,
             title="Milestone reached 🎉",
             message=f"'{goal_title}' is now {progress_percentage:.0f}% funded.",
             type_="GOAL",
+            deep_link=deep_link,
         )
 
-    def notify_goal_completed(self, *, user_id: UUID, goal_title: str) -> None:
+    def notify_goal_completed(self, *, user_id: UUID, goal_title: str, deep_link: str | None = None) -> None:
         self.notify(
             user_id=user_id,
             title="Goal completed! 🎉",
             message=f"You've fully funded '{goal_title}'. Congratulations!",
             type_="GOAL",
+            deep_link=deep_link,
         )
 
     def notify_withdrawal_event(self, *, user_id: UUID, goal_title: str, status: str) -> None:

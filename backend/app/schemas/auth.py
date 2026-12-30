@@ -1,6 +1,6 @@
 import re
 
-from pydantic import BaseModel, field_validator
+from pydantic import BaseModel, Field, field_validator
 
 PHONE_REGEX = re.compile(r"^\+?[1-9]\d{7,14}$")
 
@@ -35,6 +35,10 @@ class VerifyOTPRequest(BaseModel):
     otp: str
     # Required only for brand-new phone numbers (first-time registration).
     name: str | None = None
+    # Optional device info: powers the sessions screen and new-device alerts.
+    device_id: str | None = Field(default=None, min_length=8, max_length=64, pattern=r"^[A-Za-z0-9_.:-]+$")
+    device_name: str | None = Field(default=None, max_length=100)
+    platform: str | None = Field(default=None, pattern="^(ANDROID|IOS|WEB)$")
 
     @field_validator("phone_number")
     @classmethod

@@ -50,12 +50,19 @@ class PaymentOrder(Base):
     provider_order_id: Mapped[str] = mapped_column(String(100), unique=True, nullable=False)
 
     status: Mapped[str] = mapped_column(
-        Enum("CREATED", "ATTEMPTED", "PAID", "FAILED", "EXPIRED", name="payment_order_status"),
+        Enum(
+            "CREATED", "ATTEMPTED", "PAID", "FAILED", "EXPIRED", "NEEDS_REFUND", "REFUNDED", name="payment_order_status"
+        ),
         nullable=False,
         default="CREATED",
     )
 
     idempotency_key: Mapped[str | None] = mapped_column(String(128), unique=True, nullable=True)
+
+    # The provider's id for the captured payment, and for its refund when we
+    # had to give the money back (DEF-05).
+    captured_payment_id: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    refund_id: Mapped[str | None] = mapped_column(String(100), nullable=True)
 
     # Set once a successful PaymentAttempt has produced a ledger entry,
     # so the webhook handler can short-circuit duplicate deliveries

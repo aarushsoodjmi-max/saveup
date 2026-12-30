@@ -17,18 +17,31 @@ import pytest
 import redis as redis_lib
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, text
+from sqlalchemy.engine import make_url
 from sqlalchemy.orm import sessionmaker
 
-os.environ.setdefault(
-    "DATABASE_URL",
-    "mysql+pymysql://saveup:saveup_dev_password@localhost:3306/saveup_test",
+# The suite deletes every row in every table, so it must NEVER run against a
+# database that holds anything you care about. It uses its own URLs, ignores a
+# developer's DATABASE_URL / REDIS_URL, and refuses to start unless the target
+# is clearly a test database and a non-default Redis index.
+TEST_DATABASE_URL = os.environ.get(
+    "TEST_DATABASE_URL", "mysql+pymysql://saveup:saveup_dev_password@localhost:3306/saveup_test"
 )
-os.environ.setdefault("REDIS_URL", "redis://localhost:6379/15")
+TEST_REDIS_URL = os.environ.get("TEST_REDIS_URL", "redis://localhost:6379/15")
+
+_db_name = make_url(TEST_DATABASE_URL).database or ""
+if not _db_name.endswith("_test"):
+    raise RuntimeError(
+        f"Refusing to run the test suite against database {_db_name!r}: it wipes every table. "
+        "Point TEST_DATABASE_URL at a database whose name ends in '_test'."
+    )
+if (make_url(TEST_REDIS_URL).database or "0") in ("", "0"):
+    raise RuntimeError("Refusing to run the test suite against Redis db 0 (it flushes the database); use e.g. /15.")
+
+os.environ["DATABASE_URL"] = TEST_DATABASE_URL
+os.environ["REDIS_URL"] = TEST_REDIS_URL
 os.environ.setdefault("ENVIRONMENT", "testing")
 os.environ.setdefault("OTP_DEBUG_EXPOSE", "true")
-
-TEST_DATABASE_URL = os.environ.get("TEST_DATABASE_URL", os.environ["DATABASE_URL"])
-TEST_REDIS_URL = os.environ.get("TEST_REDIS_URL", os.environ["REDIS_URL"])
 
 from app.core.database import Base  # noqa: E402
 from app.core.dependencies import get_db  # noqa: E402
@@ -132,3 +145,52 @@ def auth_headers():
         return {"Authorization": f"Bearer {token}"}
 
     return _headers
+
+
+@pytest.fixture()
+def idem():
+    """Fresh, valid Idempotency-Key header factory: ``idem()`` or ``idem(headers)``."""
+
+    def _make(headers: dict | None = None) -> dict:
+        return {**(headers or {}), "Idempotency-Key": f"test-{uuid.uuid4().hex}"}
+
+    return _make
+
+
+@pytest.fixture()
+def sms_outbox(monkeypatch):
+    """Captures every SMS instead of logging it: list of (phone, message)."""
+    from app.services.sms_provider import sms_provider
+
+    sent: list[tuple[str, str]] = []
+    monkeypatch.setattr(sms_provider, "send", lambda phone, message: sent.append((phone, message)) or True)
+    return sent
+
+
+@pytest.fixture()
+def make_contact(db_session):
+    """Directly create an emergency contact (verified and past its
+    activation delay unless told otherwise), bypassing the OTP flow.
+    """
+    from datetime import timedelta
+
+    from app.core.time_utils import utc_now
+    from app.models.emergency_contact import EmergencyContact
+
+    def _make(user, *, phone: str = "+15551230000", verified: bool = True, active: bool = True):
+        contact = EmergencyContact(
+            user_id=user.id,
+            contact_name="Mom",
+            relationship_label="Parent",
+            phone_number=phone,
+            is_verified=verified,
+            verified_at=utc_now() if verified else None,
+            # An established contact: usable for weeks, so no new-contact review applies.
+            activates_at=utc_now() - timedelta(days=30) if active else utc_now() + timedelta(hours=24),
+        )
+        db_session.add(contact)
+        db_session.commit()
+        db_session.refresh(contact)
+        return contact
+
+    return _make

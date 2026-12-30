@@ -1,3 +1,4 @@
+import re
 from collections.abc import Generator
 from uuid import UUID
 
@@ -8,7 +9,7 @@ from sqlalchemy.orm import Session
 from app.core.config import settings
 from app.core.database import SessionLocal
 from app.core.enums import Role
-from app.core.exceptions import ForbiddenError, UnauthorizedError
+from app.core.exceptions import ForbiddenError, UnauthorizedError, ValidationAppError
 from app.core.security import TokenError, TokenType, decode_token
 from app.models.user import User
 
@@ -82,7 +83,37 @@ def get_pagination(
     return Pagination(page=page, limit=limit)
 
 
+IDEMPOTENCY_KEY_PATTERN = re.compile(r"^[A-Za-z0-9_\-:.]{16,128}$")
+
+
+def _validated_key(raw: str) -> str:
+    key = raw.strip()
+    if not IDEMPOTENCY_KEY_PATTERN.match(key):
+        raise ValidationAppError(
+            "Idempotency-Key must be 16-128 characters from A-Z a-z 0-9 _ - : .",
+            error_code="INVALID_IDEMPOTENCY_KEY",
+        )
+    return key
+
+
 def get_idempotency_key(
     idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
 ) -> str | None:
-    return idempotency_key
+    """Optional key: validated when present."""
+    if idempotency_key is None:
+        return None
+    return _validated_key(idempotency_key)
+
+
+def require_idempotency_key(
+    idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
+) -> str:
+    """Mandatory on every money-moving POST. The client generates one key
+    per user action and reuses it on retry.
+    """
+    if idempotency_key is None or not idempotency_key.strip():
+        raise ValidationAppError(
+            "The Idempotency-Key header is required for this request",
+            error_code="IDEMPOTENCY_KEY_REQUIRED",
+        )
+    return _validated_key(idempotency_key)

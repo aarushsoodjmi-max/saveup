@@ -1,8 +1,8 @@
-from datetime import datetime
+from datetime import date, datetime
 from decimal import Decimal
 from uuid import UUID
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 
 class KYCUpdateRequest(BaseModel):
@@ -49,3 +49,80 @@ class DashboardSummaryResponse(BaseModel):
     total_withdrawn_amount: Decimal
     pending_kyc_count: int
     pending_withdrawal_count: int
+
+
+class AchievementAdminRequest(BaseModel):
+    code: str = Field(min_length=2, max_length=50, pattern=r"^[A-Z0-9_]+$")
+    title: str = Field(min_length=1, max_length=100)
+    description: str = Field(min_length=1, max_length=500)
+    metric: str = Field(pattern="^(TOTAL_SAVED|STREAK_DAYS|GOALS_COMPLETED|DEPOSIT_COUNT|ACCOUNT_AGE_DAYS)$")
+    required_value: Decimal = Field(gt=0)
+
+
+class AchievementAdminUpdate(BaseModel):
+    title: str | None = Field(default=None, min_length=1, max_length=100)
+    description: str | None = Field(default=None, min_length=1, max_length=500)
+    required_value: Decimal | None = Field(default=None, gt=0)
+
+
+class AchievementAdminResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    code: str
+    title: str
+    description: str
+    metric: str
+    required_value: Decimal
+
+
+class JobHealthResponse(BaseModel):
+    job: str
+    interval_seconds: int
+    last_ok_at: datetime | None
+    last_ok_items: int | None
+    last_failed_at: datetime | None
+    last_error: str | None
+    lag_seconds: int | None
+    is_late: bool
+
+
+class ReconciliationRunResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    business_date: date
+    status: str
+    psp_items: int
+    matched: int
+    exceptions_found: int
+    error: str | None
+
+
+class ReconciliationExceptionResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    kind: str
+    provider_order_id: str | None
+    provider_payment_id: str | None
+    payment_order_id: UUID | None
+    expected_amount: Decimal | None
+    actual_amount: Decimal | None
+    detail: str
+    status: str
+    note: str | None
+    created_at: datetime
+
+
+class ReviewFlagResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    user_id: UUID
+    withdrawal_request_id: UUID | None
+    kind: str
+    detail: str
+    status: str
+    note: str | None
+    created_at: datetime

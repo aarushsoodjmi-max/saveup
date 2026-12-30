@@ -41,7 +41,4 @@ def list_unlocked_achievements(current_user: User = Depends(get_current_user), d
 
 @router.get("/streak", response_model=StreakResponse)
 def get_streak(current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
-    streak = StreakService(db).get_for_user(current_user.id)
-    if streak is None:
-        return StreakResponse(current_streak=0, best_streak=0, last_saved_date=None)
-    return streak
+    return StreakResponse.model_validate(StreakService(db).view_for_user(current_user.id), from_attributes=True)

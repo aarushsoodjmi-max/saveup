@@ -52,12 +52,15 @@ class Goal(Base):
     )
 
     status: Mapped[str] = mapped_column(
-        Enum("ACTIVE", "PAUSED", "COMPLETED", "ARCHIVED", name="goal_status"),
+        Enum("ACTIVE", "PAUSED", "COMPLETED", "ARCHIVED", "RELEASED", name="goal_status"),
         nullable=False,
         default="ACTIVE",
     )
 
     completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+    # Set when the person took the money out of a COMPLETED goal.
+    released_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),

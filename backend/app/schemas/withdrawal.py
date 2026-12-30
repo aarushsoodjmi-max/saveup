@@ -4,6 +4,8 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+from app.core.enums import WithdrawalReason
+
 
 class WithdrawalRequestCreate(BaseModel):
     goal_id: UUID
@@ -15,7 +17,7 @@ class WithdrawalRequestCreate(BaseModel):
     @field_validator("reason")
     @classmethod
     def _check_reason(cls, value: str) -> str:
-        allowed = {"MEDICAL", "FAMILY", "JOB_LOSS", "EDUCATION", "OTHER"}
+        allowed = {reason.value for reason in WithdrawalReason}
         value = value.upper()
         if value not in allowed:
             raise ValueError(f"reason must be one of {sorted(allowed)}")
@@ -73,4 +75,31 @@ class WithdrawalResponse(BaseModel):
     # Only populated on the create-request response, and only outside
     # production (see settings.otp_debug_expose) -- lets the approval
     # flow be exercised end-to-end without a real SMS provider.
+    debug_otp: str | None = None
+
+
+class ApprovalSummary(BaseModel):
+    """What the emergency contact sees on the hosted approval page.
+    Deliberately minimal: no user, goal or contact ids.
+    """
+
+    requester_name: str
+    contact_name: str
+    amount: Decimal
+    reason: str
+    reason_notes: str | None
+    lock_type: str | None
+    requested_at: datetime
+    link_expires_at: datetime
+    locked: bool
+    code_active: bool
+
+
+class ApprovalResult(BaseModel):
+    status: str
+    message: str
+
+
+class ApprovalResendResponse(BaseModel):
+    message: str
     debug_otp: str | None = None

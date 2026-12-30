@@ -39,6 +39,9 @@ class Notification(Base):
 
     is_read: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
 
+    # App route to open when the notification is tapped, e.g. /goals/<id>.
+    deep_link: Mapped[str | None] = mapped_column(String(200), nullable=True)
+
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         default=lambda: datetime.now(UTC),

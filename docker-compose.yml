@@ -37,6 +37,9 @@ services:
     command: ["alembic", "upgrade", "head"]
     environment: &api-env
       ENVIRONMENT: development
+      DEBUG: "true"
+      OTP_DEBUG_EXPOSE: "true"
+      PAYMENT_SANDBOX_ENABLED: "true"
       DATABASE_URL: mysql+pymysql://saveup:saveup_dev_password@mysql:3306/saveup
       REDIS_URL: redis://redis:6379/0
       CORS_ORIGINS: http://localhost:3000,http://localhost:8080
@@ -49,6 +52,18 @@ services:
     environment: *api-env
     ports:
       - "8000:8000"
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+
+  # Background jobs (auto-save, withdrawal completion, reminders, clean-up).
+  # Run as many replicas as you like: a Redis lock keeps each job single-flight.
+  worker:
+    build: ./backend
+    command: ["python", "-m", "app.jobs", "worker"]
+    environment: *api-env
     depends_on:
       migrate:
         condition: service_completed_successfully

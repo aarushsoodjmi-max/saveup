@@ -3,12 +3,10 @@ from uuid import UUID
 from fastapi import APIRouter, Depends
 from sqlalchemy.orm import Session
 
-from app.core.dependencies import Pagination, get_current_user, get_db, get_pagination
+from app.core.dependencies import Pagination, get_current_user, get_db, get_pagination, require_idempotency_key
 from app.models.user import User
 from app.schemas.common import PaginatedResponse, build_pagination_meta
 from app.schemas.withdrawal import (
-    WithdrawalApproveRequest,
-    WithdrawalRejectRequest,
     WithdrawalRequestCreate,
     WithdrawalResponse,
 )
@@ -28,8 +26,9 @@ def request_withdrawal(
     payload: WithdrawalRequestCreate,
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
+    idempotency_key: str = Depends(require_idempotency_key),
 ):
-    request, debug_otp = WithdrawalService(db).request_withdrawal(current_user, payload)
+    request, debug_otp = WithdrawalService(db).request_withdrawal(current_user, payload, idempotency_key)
     return _with_debug_otp(request, debug_otp)
 
 
@@ -59,29 +58,18 @@ def resend_otp(request_id: UUID, current_user: User = Depends(get_current_user),
     return {"message": "Verification code resent to the emergency contact", "debug_otp": debug_otp}
 
 
-@router.post("/{request_id}/approve", response_model=WithdrawalResponse)
-def approve_withdrawal(request_id: UUID, payload: WithdrawalApproveRequest, db: Session = Depends(get_db)):
-    """Called by the emergency contact, who has no SaveUp account of
-    their own -- intentionally not behind ``get_current_user``. The
-    request's UUID (unguessable) plus the one-time OTP sent to the
-    contact's phone are the credential.
-    """
-    return WithdrawalService(db).approve_withdrawal(request_id, payload.otp)
-
-
-@router.post("/{request_id}/reject", response_model=WithdrawalResponse)
-def reject_withdrawal(request_id: UUID, payload: WithdrawalRejectRequest, db: Session = Depends(get_db)):
-    """Called by the emergency contact -- same auth model as ``/approve``."""
-    return WithdrawalService(db).reject_withdrawal(request_id, payload.otp, payload.rejection_reason)
-
-
 @router.post("/{request_id}/cancel", response_model=WithdrawalResponse)
 def cancel_withdrawal(request_id: UUID, current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     return WithdrawalService(db).cancel_withdrawal(current_user, request_id)
 
 
 @router.post("/{request_id}/complete", response_model=WithdrawalResponse)
-def complete_withdrawal(request_id: UUID, current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+def complete_withdrawal(
+    request_id: UUID,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+    _idempotency_key: str = Depends(require_idempotency_key),
+):
     """Releases the funds once the lock-type cooldown has elapsed. In a
     production deployment this would typically also be invoked by a
     scheduled job as soon as ``cooldown_ends_at`` passes; exposing it

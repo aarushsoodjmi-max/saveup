@@ -6,6 +6,7 @@ import '../../models/api_models.dart';
 import '../../routes/app_router.dart';
 import '../../services/providers.dart';
 import '../../widgets/glass_card.dart';
+import '../../widgets/practice_banner.dart';
 import '../../widgets/shared_widgets.dart';
 
 class DashboardScreen extends ConsumerWidget {
@@ -31,6 +32,7 @@ class DashboardScreen extends ConsumerWidget {
                 physics: const BouncingScrollPhysics(),
                 slivers: [
                   SliverToBoxAdapter(child: _Header(name: name, ref: ref)),
+                  const SliverToBoxAdapter(child: PracticeBanner()),
                   SliverToBoxAdapter(
                     child: dashAsync.when(
                       data: (d) => _StatsSection(data: d),
@@ -111,7 +113,9 @@ class _Header extends StatelessWidget {
             ),
           ),
           const SizedBox(width: 12),
-          Stack(
+          GestureDetector(
+            onTap: () => context.push(AppRoutes.notifications),
+            child: Stack(
             children: [
               Container(
                 width: 34,
@@ -135,6 +139,7 @@ class _Header extends StatelessWidget {
                 ),
               ),
             ],
+          ),
           ),
           const SizedBox(width: 8),
           GestureDetector(

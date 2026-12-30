@@ -9,6 +9,8 @@ import '../features/goals/create_goal_screen.dart';
 import '../features/deposit/deposit_screen.dart';
 import '../features/deposit/withdrawal_screen.dart';
 import '../features/profile/profile_screen.dart';
+import '../features/notifications/notifications_screen.dart';
+import '../features/settings/settings_screen.dart';
 import '../models/api_models.dart';
 
 class AppRoutes {
@@ -21,6 +23,8 @@ class AppRoutes {
   static const deposit = '/deposit';
   static const withdrawal = '/withdrawal';
   static const profile = '/profile';
+  static const notifications = '/notifications';
+  static const settings = '/settings';
 }
 
 final router = GoRouter(
@@ -61,6 +65,14 @@ final router = GoRouter(
     GoRoute(
       path: AppRoutes.profile,
       pageBuilder: (_, s) => _slide(const ProfileScreen()),
+    ),
+    GoRoute(
+      path: AppRoutes.notifications,
+      pageBuilder: (_, s) => _slide(const NotificationsScreen()),
+    ),
+    GoRoute(
+      path: AppRoutes.settings,
+      pageBuilder: (_, s) => _slide(const SettingsScreen()),
     ),
   ],
 );

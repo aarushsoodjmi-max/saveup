@@ -42,6 +42,7 @@ import logging
 import random
 import time
 from collections.abc import Callable
+from datetime import datetime
 from decimal import Decimal
 from typing import TypeVar
 from uuid import UUID
@@ -51,12 +52,15 @@ from sqlalchemy.orm import Session
 
 from app.core.config import settings
 from app.core.exceptions import ConflictError, InsufficientBalanceError, NotFoundError
+from app.core.time_utils import utc_now
 from app.models.goal import Goal
 from app.models.transaction import Transaction
 from app.models.user import User
 from app.repositories.goal_repository import GoalRepository
 from app.repositories.transaction_repository import TransactionRepository
 from app.services.goal_service import GoalService
+from app.services.journal_service import JournalService
+from app.services.limit_service import LimitService
 
 logger = logging.getLogger("saveup.ledger")
 
@@ -219,6 +223,7 @@ class LedgerService:
             extra_metadata=metadata,
         )
         self.transaction_repo.create(transaction)
+        JournalService(self.db).post_deposit(transaction)
         return transaction
 
     # ------------------------------------------------------------------
@@ -265,6 +270,11 @@ class LedgerService:
         replay = self._check_idempotent_replay(idempotency_key, **expected)
         if replay is not None:
             return replay
+
+        # New deposits are limited by KYC tier. (A payment the provider has
+        # already captured is never refused here: that path calls
+        # apply_deposit_locked directly.)
+        LimitService(self.db).check_deposit(user, amount)
 
         goal = self._load_owned_goal_locked(goal_id, user.id)
         return self._commit_or_return_existing(
@@ -323,6 +333,7 @@ class LedgerService:
             extra_metadata=metadata,
         )
         self.transaction_repo.create(transaction)
+        JournalService(self.db).post_withdrawal(transaction)
         return transaction
 
     # ------------------------------------------------------------------
@@ -384,6 +395,43 @@ class LedgerService:
             idempotency_key,
             **expected,
         )
+
+    # ------------------------------------------------------------------
+    def release_goal(self, *, user: User, goal_id: UUID, idempotency_key: str | None = None) -> Transaction:
+        """Takes the whole balance out of a COMPLETED goal and closes it
+        (status RELEASED) without the emergency workflow: the lock exists to
+        stop people raiding a goal *before* they reach it (DEF-12).
+        """
+        return self._run_with_retry(lambda: self._release_once(user=user, goal_id=goal_id, idempotency_key=idempotency_key))
+
+    def _release_once(self, *, user: User, goal_id: UUID, idempotency_key: str | None) -> Transaction:
+        expected: dict[str, object] = {"user_id": user.id, "goal_id": goal_id, "transaction_type": "WITHDRAWAL"}
+        replay = self._check_idempotent_replay(idempotency_key, **expected)
+        if replay is not None:
+            return replay
+
+        goal = self._load_owned_goal_locked(goal_id, user.id)
+
+        def stage() -> Transaction:
+            if goal.status != "COMPLETED":
+                raise ConflictError(
+                    f"Only a completed goal can be released; this one is {goal.status}", error_code="GOAL_NOT_COMPLETED"
+                )
+            if goal.saved_amount <= 0:
+                raise ConflictError("There is nothing left to release", error_code="GOAL_EMPTY")
+            transaction = self.apply_withdrawal_locked(
+                goal=goal,
+                user_id=user.id,
+                amount=goal.saved_amount,
+                reference_type="goal_release",
+                reference_id=goal.id,
+                idempotency_key=idempotency_key,
+            )
+            goal.status = "RELEASED"
+            goal.released_at = utc_now()
+            return transaction
+
+        return self._commit_or_return_existing(stage, idempotency_key, **expected)
 
     # ------------------------------------------------------------------
     def refund_deposit(
@@ -455,8 +503,13 @@ class LedgerService:
             idempotency_key=idempotency_key,
             extra_metadata=metadata,
         )
+        def stage() -> Transaction:
+            created = self.transaction_repo.create(refund_txn)
+            JournalService(self.db).post_refund(created)
+            return created
+
         return self._commit_or_return_existing(
-            lambda: self.transaction_repo.create(refund_txn),
+            stage,
             idempotency_key,
             transaction_type="REFUND",
             reference_id=transaction_id,
@@ -477,7 +530,17 @@ class LedgerService:
         limit: int,
         goal_id: UUID | None = None,
         transaction_type: str | None = None,
+        status: str | None = None,
+        created_from: datetime | None = None,
+        created_before: datetime | None = None,
     ) -> tuple[list[Transaction], int]:
         return self.transaction_repo.list_for_user(
-            user.id, offset=offset, limit=limit, goal_id=goal_id, transaction_type=transaction_type
+            user.id,
+            offset=offset,
+            limit=limit,
+            goal_id=goal_id,
+            transaction_type=transaction_type,
+            status=status,
+            created_from=created_from,
+            created_before=created_before,
         )

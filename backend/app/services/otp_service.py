@@ -33,7 +33,13 @@ class OTPService:
     def _cooldown_key(phone_number: str) -> str:
         return f"otp:cooldown:{phone_number}"
 
-    def send_otp(self, phone_number: str) -> tuple[int, int, str | None]:
+    def send_otp(
+        self,
+        phone_number: str,
+        *,
+        subject: str | None = None,
+        message: str | None = None,
+    ) -> tuple[int, int, str | None]:
         """Generates, stores, and "sends" an OTP.
 
         Returns ``(expires_in_seconds, resend_cooldown_seconds, debug_otp)``.
@@ -41,7 +47,10 @@ class OTPService:
         is on (never in production), so integration tests and local
         development can proceed without a real SMS provider.
         """
-        cooldown_key = self._cooldown_key(phone_number)
+        # ``subject`` namespaces the code (e.g. ``contact:<id>``) so it can't
+        # collide with, or be used as, a login code for the same number.
+        subject = subject or phone_number
+        cooldown_key = self._cooldown_key(subject)
         if self.redis.exists(cooldown_key):
             ttl = self.redis.ttl(cooldown_key)
             raise RateLimitedError(
@@ -50,20 +59,21 @@ class OTPService:
             )
 
         otp = generate_otp()
-        payload = {"hash": hash_otp(phone_number, otp), "attempts": 0}
+        payload = {"hash": hash_otp(subject, otp), "attempts": 0}
 
-        otp_key = self._otp_key(phone_number)
+        otp_key = self._otp_key(subject)
         self.redis.set(otp_key, json.dumps(payload), ex=settings.otp_expire_seconds)
         if settings.otp_resend_cooldown_seconds > 0:
             self.redis.set(cooldown_key, "1", ex=settings.otp_resend_cooldown_seconds)
 
-        self.provider.send(phone_number, f"Your SaveUp verification code is {otp}")
+        self.provider.send(phone_number, (message or "Your SaveUp verification code is {otp}").replace("{otp}", otp))
 
         debug_otp = otp if (settings.otp_debug_expose and not settings.is_production) else None
         return settings.otp_expire_seconds, settings.otp_resend_cooldown_seconds, debug_otp
 
-    def verify_otp(self, phone_number: str, otp: str) -> None:
+    def verify_otp(self, phone_number: str, otp: str, *, subject: str | None = None) -> None:
         """Raises on failure; returns None (and consumes the OTP) on success."""
+        phone_number = subject or phone_number
         otp_key = self._otp_key(phone_number)
         raw = self.redis.get(otp_key)
         if raw is None:

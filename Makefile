@@ -1,4 +1,4 @@
-.PHONY: help dev down install migrate test lint typecheck check lock openapi audit
+.PHONY: help dev down install migrate test lint typecheck check lock openapi audit smoke
 
 BACKEND := cd backend &&
 
@@ -11,6 +11,7 @@ help:
 	@echo "make check      ruff + mypy + tests"
 	@echo "make lock       regenerate requirements*.txt (needs uv)"
 	@echo "make openapi    write backend/openapi.json"
+	@echo "make smoke      end-to-end journey against a running API (see scripts/e2e_smoke.py for the env it needs)"
 	@echo "make audit      pip-audit + npm audit"
 
 dev:
@@ -46,3 +47,6 @@ openapi:
 audit:
 	$(BACKEND) pip-audit -r requirements-dev.txt
 	cd web && npm audit
+
+smoke:
+	$(BACKEND) python -m scripts.e2e_smoke

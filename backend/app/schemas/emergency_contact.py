@@ -17,6 +17,18 @@ class EmergencyContactCreateRequest(BaseModel):
         return normalize_phone(value)
 
 
+class VerifyContactRequest(BaseModel):
+    otp: str
+
+    @field_validator("otp")
+    @classmethod
+    def _check_otp(cls, value: str) -> str:
+        value = value.strip()
+        if not value.isdigit():
+            raise ValueError("otp must be numeric")
+        return value
+
+
 class EmergencyContactResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
@@ -25,4 +37,12 @@ class EmergencyContactResponse(BaseModel):
     relationship_label: str
     phone_number: str
     is_verified: bool
+    verified_at: datetime | None = None
+    # Earliest moment this contact can be used for a withdrawal.
+    activates_at: datetime | None = None
+    # Verified AND past the activation delay.
+    is_usable: bool = False
     created_at: datetime
+    # Only on create / resend, and only outside production (see
+    # settings.otp_debug_expose).
+    debug_otp: str | None = None

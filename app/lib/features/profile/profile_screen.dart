@@ -360,7 +360,7 @@ class _EmergencyContactsState extends ConsumerState<_EmergencyContacts> {
     if (_nameCtrl.text.isEmpty || _phoneCtrl.text.isEmpty) return;
     setState(() => _saving = true);
     try {
-      await ref.read(contactRepoProvider).create(
+      final created = await ref.read(contactRepoProvider).create(
         contactName: _nameCtrl.text.trim(),
         relationshipLabel: _relCtrl.text.trim().isNotEmpty
             ? _relCtrl.text.trim()
@@ -372,6 +372,8 @@ class _EmergencyContactsState extends ConsumerState<_EmergencyContacts> {
       _nameCtrl.clear();
       _relCtrl.clear();
       _phoneCtrl.clear();
+      // The backend texted the contact a code; it must be entered to activate them.
+      if (mounted) await _promptVerify(created);
     } on ApiException catch (e) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
@@ -381,6 +383,66 @@ class _EmergencyContactsState extends ConsumerState<_EmergencyContacts> {
       );
     } finally {
       if (mounted) setState(() => _saving = false);
+    }
+  }
+
+  /// Asks for the code the contact received. "Later" is fine: the contact just
+  /// stays unusable until verified.
+  Future<void> _promptVerify(EmergencyContact c) async {
+    final ctrl = TextEditingController();
+    String? error;
+    await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setLocal) => AlertDialog(
+          title: Text('Verify ${c.contactName}'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Text(
+                'We texted a 6-digit code to this contact. Ask them for it and enter it here. '
+                'Verified contacts become usable after a short safety waiting period.',
+              ),
+              TextField(
+                controller: ctrl,
+                keyboardType: TextInputType.number,
+                maxLength: 6,
+              ),
+              if (error != null)
+                Text(error!, style: const TextStyle(color: Colors.redAccent)),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('Later'),
+            ),
+            TextButton(
+              onPressed: () async {
+                try {
+                  await ref.read(contactRepoProvider).verify(c.id, ctrl.text.trim());
+                  if (ctx.mounted) Navigator.pop(ctx, true);
+                } on ApiException catch (e) {
+                  setLocal(() => error = e.message);
+                }
+              },
+              child: const Text('Verify'),
+            ),
+          ],
+        ),
+      ),
+    );
+    ctrl.dispose();
+    ref.invalidate(emergencyContactsProvider);
+  }
+
+  Future<void> _resendAndVerify(EmergencyContact c) async {
+    try {
+      await ref.read(contactRepoProvider).sendVerification(c.id);
+      if (mounted) await _promptVerify(c);
+    } on ApiException catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.message)));
     }
   }
 
@@ -472,13 +534,23 @@ class _EmergencyContactsState extends ConsumerState<_EmergencyContacts> {
                             fontSize: 13,
                             fontWeight: FontWeight.w500)),
                     Text(
-                      '${c.relationshipLabel} · ${c.phoneNumber}',
+                      '${c.relationshipLabel} · ${c.phoneNumber} · '
+                      '${c.isUsable ? 'Active' : c.isVerified ? 'Verified, activating' : 'Not verified'}',
                       style: const TextStyle(
                           color: AppColors.white25, fontSize: 10),
                     ),
                   ],
                 ),
               ),
+              if (!c.isVerified)
+                GestureDetector(
+                  onTap: () => _resendAndVerify(c),
+                  child: const Padding(
+                    padding: EdgeInsets.only(right: 12),
+                    child: Text('Verify',
+                        style: TextStyle(color: Color(0xCC34D399), fontSize: 11)),
+                  ),
+                ),
               GestureDetector(
                 onTap: () => _delete(c.id),
                 child: const Icon(Icons.delete_outline,
@@ -568,13 +640,12 @@ class _Field extends StatelessWidget {
 class _SettingsMenu extends StatelessWidget {
   const _SettingsMenu();
 
+  // Every entry opens a real screen (no dead menu rows).
   static const _items = [
     (Icons.notifications_outlined, 'Notifications',
-        'Deposits, streaks, goal reminders'),
-    (Icons.shield_outlined, 'Security', 'PIN, biometrics, two-factor auth'),
-    (Icons.credit_card_outlined, 'Linked Banks',
-        'Manage your bank accounts'),
-    (Icons.settings_outlined, 'Preferences', 'Theme, language, currency'),
+        'Your inbox: deposits, goals, reminders', AppRoutes.notifications),
+    (Icons.shield_outlined, 'Settings & security',
+        'Timezone, alerts, signed-in devices, delete account', AppRoutes.settings),
   ];
 
   @override
@@ -595,11 +666,11 @@ class _SettingsMenu extends StatelessWidget {
             padding: EdgeInsets.zero,
             child: Column(
               children: _items.asMap().entries.map((e) {
-                final (icon, label, desc) = e.value;
+                final (icon, label, desc, route) = e.value;
                 final isLast = e.key == _items.length - 1;
                 return GestureDetector(
                   behavior: HitTestBehavior.opaque,
-                  onTap: () {},
+                  onTap: () => context.push(route),
                   child: Container(
                     padding: const EdgeInsets.symmetric(
                         horizontal: 16, vertical: 14),

@@ -1,6 +1,8 @@
 import { ArrowRight, ShieldCheck, Target, Wallet } from "lucide-react";
 import Link from "next/link";
 
+import { PracticeNotice } from "@/components/practice-notice";
+
 export default function HomePage() {
   return (
     <main className="min-h-screen bg-[#09090B] text-white">
@@ -20,6 +22,8 @@ export default function HomePage() {
           Create goal-based savings vaults, lock your money, build streaks,
           and escape impulsive spending.
         </p>
+
+        <PracticeNotice className="mt-4 max-w-2xl" />
 
         <div className="mt-10 flex flex-wrap gap-4">
           <Link

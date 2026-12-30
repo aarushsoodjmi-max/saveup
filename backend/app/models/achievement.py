@@ -25,7 +25,14 @@ class Achievement(Base):
     badge_image: Mapped[str | None] = mapped_column(String(500), nullable=True)
 
     metric: Mapped[str] = mapped_column(
-        Enum("TOTAL_SAVED", "STREAK_DAYS", "GOALS_COMPLETED", name="achievement_metric"),
+        Enum(
+            "TOTAL_SAVED",
+            "STREAK_DAYS",
+            "GOALS_COMPLETED",
+            "DEPOSIT_COUNT",
+            "ACCOUNT_AGE_DAYS",
+            name="achievement_metric",
+        ),
         nullable=False,
     )
 

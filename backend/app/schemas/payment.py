@@ -42,3 +42,7 @@ class PaymentWebhookPayload(BaseModel):
     provider_payment_id: str
     signature: str
     status: str
+    # Real gateways send these; when present they are checked / deduped.
+    event_id: str | None = None
+    amount: Decimal | None = None
+    currency: str | None = None

@@ -9,4 +9,5 @@ PyJWT==2.15.0
 PyMySQL==1.1.1
 redis==8.0.1
 SQLAlchemy==2.0.51
+tzdata==2026.6        # IANA timezone data (slim Docker images ship none)
 uvicorn==0.51.0

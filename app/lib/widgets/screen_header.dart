@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import '../core/theme/app_theme.dart';
+import 'practice_banner.dart';
 
 class ScreenHeader extends StatelessWidget {
   final String title;
@@ -10,7 +11,8 @@ class ScreenHeader extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Padding(
+    return Column(children: [
+      Padding(
       padding: const EdgeInsets.fromLTRB(20, 4, 20, 12),
       child: Row(
         children: [
@@ -43,6 +45,8 @@ class ScreenHeader extends StatelessWidget {
           ),
         ],
       ),
-    );
+      ),
+      const PracticeBanner(),
+    ]);
   }
 }

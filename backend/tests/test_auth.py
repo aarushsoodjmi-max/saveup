@@ -85,7 +85,13 @@ def test_login_existing_user_does_not_require_name(client):
     assert response.json()["is_new_user"] is False
 
 
-def test_refresh_token_rotation_and_reuse_detection(client):
+def _login(client, phone):
+    otp = client.post("/api/v1/auth/send-otp", json={"phone_number": phone}).json()["debug_otp"]
+    return client.post("/api/v1/auth/verify-otp", json={"phone_number": phone, "otp": otp, "name": "Tester"}).json()
+
+
+def test_refresh_token_rotation_and_reuse_detection(client, monkeypatch):
+    monkeypatch.setattr(settings, "refresh_reuse_grace_seconds", 0)  # no grace: any reuse is theft
     phone = "+15550001111"
     otp = client.post("/api/v1/auth/send-otp", json={"phone_number": phone}).json()["debug_otp"]
     auth_body = client.post(
@@ -117,3 +123,35 @@ def test_otp_send_rate_limit(client, monkeypatch):
 
     limited = client.post("/api/v1/auth/send-otp", json={"phone_number": phone})
     assert limited.status_code == 429
+
+
+def test_a_just_rotated_refresh_token_is_a_benign_retry_not_theft(client):
+    """DEF-08: parallel requests that each refresh with the same token must
+    not log the user out.
+    """
+    first = _login(client, "+15550002222")["refresh_token"]
+    winner = client.post("/api/v1/auth/refresh", json={"refresh_token": first})
+    loser = client.post("/api/v1/auth/refresh", json={"refresh_token": first})  # within the grace window
+    assert (winner.status_code, loser.status_code) == (200, 200)
+    assert winner.json()["refresh_token"] != loser.json()["refresh_token"]
+
+    # Nothing was revoked: both resulting sessions keep working.
+    assert client.post("/api/v1/auth/refresh", json={"refresh_token": winner.json()["refresh_token"]}).status_code == 200
+    assert client.post("/api/v1/auth/refresh", json={"refresh_token": loser.json()["refresh_token"]}).status_code == 200
+
+
+def test_reuse_after_the_grace_window_still_revokes_everything(client, monkeypatch):
+    first = _login(client, "+15550003333")["refresh_token"]
+    rotated = client.post("/api/v1/auth/refresh", json={"refresh_token": first}).json()["refresh_token"]
+
+    monkeypatch.setattr(settings, "refresh_reuse_grace_seconds", 0)
+    time.sleep(1.1)
+    assert client.post("/api/v1/auth/refresh", json={"refresh_token": first}).status_code == 401
+    assert client.post("/api/v1/auth/refresh", json={"refresh_token": rotated}).status_code == 401
+
+
+def test_a_logged_out_refresh_token_gets_no_grace_window(client):
+    body = _login(client, "+15550004444")
+    headers = {"Authorization": f"Bearer {body['access_token']}"}
+    assert client.post("/api/v1/auth/logout", json={"refresh_token": body["refresh_token"]}, headers=headers).status_code == 200
+    assert client.post("/api/v1/auth/refresh", json={"refresh_token": body["refresh_token"]}).status_code == 401

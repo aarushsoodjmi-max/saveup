@@ -104,6 +104,11 @@ class GoalModel {
   final String updatedAt;
   final double remainingAmount;
   final double progressPercentage;
+  final String? releasedAt;
+
+  /// Computed by the server on the person's own calendar (null without a deadline).
+  final int? serverDaysLeft;
+  final bool offTrack;
 
   GoalModel.fromJson(Map<String, dynamic> j)
       : id = j['id'],
@@ -124,9 +129,13 @@ class GoalModel {
         createdAt = j['created_at'],
         updatedAt = j['updated_at'],
         remainingAmount = double.parse(j['remaining_amount'].toString()),
-        progressPercentage = (j['progress_percentage'] as num).toDouble();
+        progressPercentage = (j['progress_percentage'] as num).toDouble(),
+        releasedAt = j['released_at'],
+        serverDaysLeft = j['days_left'],
+        offTrack = j['off_track'] ?? false;
 
   int get daysLeft {
+    if (serverDaysLeft != null) return serverDaysLeft!.clamp(0, 9999);
     if (deadline == null) return 0;
     try {
       final d = DateTime.parse(deadline!);
@@ -224,7 +233,14 @@ class EmergencyContact {
   final String relationshipLabel;
   final String phoneNumber;
   final bool isVerified;
+
+  /// Verified AND past the waiting period; only usable contacts can approve withdrawals.
+  final bool isUsable;
+  final String? activatesAt;
   final String createdAt;
+
+  /// Only present on create, and only outside production.
+  final String? debugOtp;
 
   EmergencyContact.fromJson(Map<String, dynamic> j)
       : id = j['id'],
@@ -232,7 +248,10 @@ class EmergencyContact {
         relationshipLabel = j['relationship_label'],
         phoneNumber = j['phone_number'],
         isVerified = j['is_verified'] ?? false,
-        createdAt = j['created_at'];
+        isUsable = j['is_usable'] ?? false,
+        activatesAt = j['activates_at'],
+        createdAt = j['created_at'],
+        debugOtp = j['debug_otp'];
 }
 
 // ── Withdrawal ────────────────────────────────────────────────────────────
@@ -289,4 +308,112 @@ class Paginated<T> {
       limit: meta['limit'],
     );
   }
+}
+
+
+// ── Phase 3 models ──────────────────────────────────────────────────────────
+
+class NotificationModel {
+  final String id;
+  final String title;
+  final String message;
+  final String type;
+  final bool isRead;
+  final String? deepLink;
+  final String createdAt;
+
+  NotificationModel.fromJson(Map<String, dynamic> j)
+      : id = j['id'],
+        title = j['title'],
+        message = j['message'],
+        type = j['type'],
+        isRead = j['is_read'] ?? false,
+        deepLink = j['deep_link'],
+        createdAt = j['created_at'];
+}
+
+class AutoSavePlan {
+  final String id;
+  final String goalId;
+  final double amount;
+  final String frequency;
+  final int? dayOfWeek;
+  final int? dayOfMonth;
+  final String status;
+  final String nextRunAt;
+  final int failureCount;
+  final String? pauseReason;
+  final List<String> upcoming;
+
+  AutoSavePlan.fromJson(Map<String, dynamic> j)
+      : id = j['id'],
+        goalId = j['goal_id'],
+        amount = double.parse(j['amount'].toString()),
+        frequency = j['frequency'],
+        dayOfWeek = j['day_of_week'],
+        dayOfMonth = j['day_of_month'],
+        status = j['status'],
+        nextRunAt = j['next_run_at'],
+        failureCount = j['failure_count'] ?? 0,
+        pauseReason = j['pause_reason'],
+        upcoming = (j['upcoming'] as List? ?? const []).map((e) => e.toString()).toList();
+}
+
+class AppSettings {
+  final String timezone;
+  final String language;
+  final String theme;
+  final bool notifyReminders;
+  final bool notifyGoals;
+  final bool notifyPayments;
+  final bool notifyAchievements;
+  final int? quietHoursStart;
+  final int? quietHoursEnd;
+
+  AppSettings.fromJson(Map<String, dynamic> j)
+      : timezone = j['timezone'],
+        language = j['language'],
+        theme = j['theme'],
+        notifyReminders = j['notify_reminders'] ?? true,
+        notifyGoals = j['notify_goals'] ?? true,
+        notifyPayments = j['notify_payments'] ?? true,
+        notifyAchievements = j['notify_achievements'] ?? true,
+        quietHoursStart = j['quiet_hours_start'],
+        quietHoursEnd = j['quiet_hours_end'];
+}
+
+class SessionModel {
+  final String id;
+  final String? deviceName;
+  final String? ipAddress;
+  final String createdAt;
+  final String? lastUsedAt;
+
+  SessionModel.fromJson(Map<String, dynamic> j)
+      : id = j['id'],
+        deviceName = j['device_name'],
+        ipAddress = j['ip_address'],
+        createdAt = j['created_at'],
+        lastUsedAt = j['last_used_at'];
+}
+
+class DeletionStatus {
+  final String? scheduledFor;
+
+  DeletionStatus.fromJson(Map<String, dynamic> j) : scheduledFor = j['deletion_scheduled_for'];
+}
+
+class AppConfig {
+  final String moneyMode;
+
+  /// True while balances are simulated: every screen that shows money must say so.
+  final bool practiceMode;
+  final String practiceLabel;
+  final String currency;
+
+  AppConfig.fromJson(Map<String, dynamic> j)
+      : moneyMode = j['money_mode'],
+        practiceMode = j['practice_mode'] ?? true,
+        practiceLabel = j['practice_label'] ?? 'Practice mode: not real money',
+        currency = j['currency'] ?? 'INR';
 }

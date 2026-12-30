@@ -1,5 +1,143 @@
 # Changelog — SaveUp
 
+## Unreleased — Phase 4: money safety (2026-12-27)
+
+D1 (real vs simulated money) was not stated, so this took the **simulated-money branch** and built the money-safety
+infrastructure that is needed either way. **Nothing here lets SaveUp hold real money**: `MONEY_MODE=real` is refused at
+startup, and `docs/real_money_checklist.md` lists the legal, partner and engineering work that stands between here and
+that. Backend verified: **229 tests (91 % coverage), 12 consecutive clean runs**, migrations round-trip, live smoke test
+extended (practice mode, legacy callback gone, limits) passes with the journal check and reconciliation clean afterwards.
+
+### Added
+- **Practice mode:** `MONEY_MODE=simulated` (default), `GET /meta/app-config` (public), a "Practice mode: not real money"
+  banner in the app (dashboard and every screen with the shared header) and a notice on the website landing page and
+  the contact approval page.
+- **Double-entry journal:** accounts (`PSP_RECEIVABLE`, `SUSPENSE`, `USER:<id>`), balanced append-only entries posted in the
+  same transaction as every deposit, withdrawal, release and refund; an integrity job (books balance and equal goal
+  balances); an idempotent backfill for older rows.
+- **Refund safety net (DEF-05):** a payment captured but not creditable (goal paused/archived, amount mismatch) becomes
+  `NEEDS_REFUND`, is parked in suspense, the user is told, and a job refunds it (retried if the provider fails). A late
+  capture on an expired order is credited.
+- **Webhook hardening:** provider `event_id` replay protection, optional `amount`/`currency` cross-check, and the
+  client-asserted `/payments/verify` callback is off (`PAYMENT_LEGACY_VERIFY_ENABLED`).
+- **Reconciliation:** daily comparison of the provider's settlement report with `payment_orders` and the ledger
+  (missing, amount, status and missing-credit mismatches), an exception queue, `GET /admin/reconciliation/*` and
+  resolve-with-note.
+- **Deposit limits by KYC tier** (single and monthly), never applied to money a provider already captured.
+- **Fraud controls:** a daily cap on withdrawal requests, and a review flag that *holds* a withdrawal made soon after
+  its contact became usable; admin queue to clear or block (`/admin/review-flags`).
+- Jobs: `refund_uncredited_payments`, `reconcile_payments`, `check_journal_integrity`, `backfill_journal_entries`.
+- Migration `d5e6f7a8b9c0`; `docs/real_money_checklist.md`.
+
+### Fixed
+- **The test suite wiped whatever database `DATABASE_URL` pointed at (DEF-33).** It now uses its own URLs and refuses a
+  database not named `*_test` or Redis db 0.
+- A race creating a journal account concurrently (found by the existing concurrent-deposit test).
+
+### Changed
+- `PAYMENT_SANDBOX_ENABLED` is now allowed in production *only* with `MONEY_MODE=simulated` (a public practice-mode launch needs it).
+
+### Not done
+Everything real-money: licensing, a gateway adapter, payouts, KYC and age gate, mandates, fees/GST, chargebacks, period
+close, device binding. See `docs/real_money_checklist.md`. The Flutter banner is unverified (no SDK here).
+
+---
+
+## Unreleased — Phase 3: finish the product (2026-12-23)
+
+Backend verified on MySQL 8.0 / Redis 7: **204 tests (90 % coverage), stable over 6 consecutive runs**; migrations
+apply, `alembic check` is clean and downgrade/upgrade round-trips; the live smoke test now covers auto-save, release,
+settings, lock rules, streak and sessions. The Flutter additions are **written but not yet compiled or run**.
+
+### Added
+- **Auto-save** (`/auto-save`): weekly or monthly plans in the user's timezone. Each occurrence deposits under the key
+  `autosave:{plan}:{scheduled_for}`, so crashes and duplicate workers cannot double-deposit; runs more than 24 h late are
+  recorded MISSED; failures back off (5/30/120 min) and pause the plan after 3 with a notification.
+- **Background jobs** (`python -m app.jobs worker|run|list|health`, `worker` in compose): Redis-locked, due-check repeated
+  after locking, every run recorded in `job_runs`, `GET /admin/jobs` with a lateness flag. Jobs: withdrawal completion,
+  auto-save, payment-order expiry, ledger invariant check, token purge, account purge, deposit / deadline / streak reminders.
+- **Goal release** (`POST /goals/{id}/release`): take the whole balance out of a COMPLETED goal, any lock type; goal becomes
+  `RELEASED`. **Milestones** (25/50/75/100) fire once each. `days_left` and `off_track` on every goal, computed in the
+  user's timezone. `GET /goals/counts`. `GET /meta/lock-rules` serves the lock copy from the enforced settings.
+- **Streaks and calendar:** the streak shown is computed on read (a lapsed streak is 0 immediately), plus weekly/monthly
+  streaks and `at_risk`; `GET /calendar`; transaction filters (status, date range) and a CSV statement.
+- **Achievements:** seeded catalogue of 8, new metrics (`DEPOSIT_COUNT`, `ACCOUNT_AGE_DAYS`), admin CRUD.
+- **Settings, devices, sessions:** `GET/PUT /settings` (timezone, language, theme, per-type toggles, quiet hours),
+  notification preferences honoured (withdrawal/security alerts cannot be switched off), device registration with push
+  tokens, `/auth/sessions`, revoke, `logout-all`, new-device alert (notification + SMS), change phone number
+  (code to *both* numbers).
+- **Account deletion:** OTP-confirmed, blocked while money or an open withdrawal exists, 7-day cool-off, then personal data
+  is anonymised and the ledger is kept.
+- Flutter: notifications inbox (dashboard bell), settings & security screen, auto-save card and release banner on goal detail,
+  models and repositories for all of the above, contract tests extended to the new models.
+- Migration `c4d5e6f7a8b9`; new settings listed in `backend/.env.example`.
+
+### Fixed
+- **Ending one session logged the person out everywhere (DEF-32):** presenting a token that was revoked on purpose
+  (logout / "sign out this device") triggered the theft response and revoked every session. Only a reused *rotated* token does now.
+- Streak day boundaries use the user's timezone, not UTC.
+- Deposits made by auto-save now get the same follow-ups (notification, milestones, streak, achievements) as paid deposits.
+
+### Not done in Phase 3 (see Dev_Map)
+FCM transport (needs Firebase credentials); web-accessible account-deletion page; app screens for calendar, achievements,
+history filters, goal tabs, profile editing, theme/language, PIN/biometric lock; profile pictures and goal images;
+a confirmation delay on release (decision D2); legal review of the lock-rule copy. Datetimes in older responses still
+carry no timezone marker (DEF-31).
+
+---
+
+## Unreleased — Phase 2: close the correctness and trust holes (2026-12-22)
+
+Backend verified on MySQL 8.0 / Redis 7: **131 tests pass (87 % coverage), stable over 15 consecutive runs**; migrations
+apply, `alembic check` is clean, downgrade to base and back works; a live end-to-end smoke test
+(`scripts/e2e_smoke.py`) passes. The Flutter changes and the hosted approval page are **written but not yet run**
+(no Flutter SDK or browser in the build sandbox); `flutter analyze/test` is the first thing to run.
+
+### Security
+- **Production fails closed (DEF-09).** `ENVIRONMENT=production` refuses to start on placeholder or short or reused
+  secrets, `DEBUG`/`OTP_DEBUG_EXPOSE`/`PAYMENT_SANDBOX_ENABLED` on, localhost CORS, non-https `PUBLIC_WEB_URL`, weak DB
+  password, or shortened cooling-off/activation periods. `DEBUG` and `OTP_DEBUG_EXPOSE` now default to off.
+- **Approval codes can no longer be brute-forced (DEF-03).** Resends are capped (3) with a cooldown, wrong guesses are
+  never reset by a resend, the request locks after 5 wrong codes (owner is notified), the public endpoints are throttled
+  per request and per IP, and every kind of bad link returns the same error.
+- **Emergency contacts are verified (DEF-04).** OTP verification, no own number, no duplicates, max 5, a 24 h activation
+  delay, and the owner is alerted in-app **and by SMS** whenever contacts change.
+- **Contacts approve through a signed link (DEF-27).** The old id-addressed approve/reject endpoints are removed. The SMS
+  carries an HMAC-signed link (48 h) plus the code; new `GET/POST /public/approvals/{token}/...` endpoints and a hosted
+  page at `web/app/approve/[token]`.
+- **Money-moving POSTs require a valid `Idempotency-Key`** (`create-order`, `goals/{id}/withdraw`, `POST /withdrawals`
+  with real replay, `withdrawals/{id}/complete`). Request bodies over 64 KB get 413.
+- Non-ASCII payment signature is a 401, not a 500 (DEF-22); duplicate e-mail is a 409 (DEF-24).
+
+### Fixed
+- **Refresh-token race (DEF-08):** a token rotated in the last 10 s that is presented again is treated as a retry, not
+  theft (never after logout); later reuse still revokes the whole chain.
+- **Deposits (DEF-01):** `POST /payments/orders/{id}/sandbox-complete` lets the signed-in app ask the *server* to
+  complete a mock payment (own orders only, off unless `PAYMENT_SANDBOX_ENABLED`). `/payments/verify` is deprecated.
+- **Reason codes (DEF-26):** the app used three codes the API rejects; it now sends the backend's codes.
+- Health: `/health/live` and `/health/ready` (503 when MySQL or Redis is down); `/health` is the readiness alias (DEF-25).
+- MySQL stores whole seconds, which made two time comparisons (resend cooldown, refresh grace of 0) off by up to a
+  second; both now handle it.
+
+### Added
+- `tests/test_contract.py`: fails CI when the Flutter source drifts from the backend (enum values, endpoint paths, JSON
+  keys each Dart model reads). Mutation-checked against four injected regressions.
+- `scripts/e2e_smoke.py` + `make smoke` + a CI step: signup, goals, sandbox deposit, contact verification, link approval,
+  cooldown, completion and idempotent retries over real HTTP.
+- Flutter: error-envelope parsing with a code→message map, single-flight token refresh, idempotency keys per user
+  action, contact verification UI in Profile, usable/unusable contacts in the withdrawal picker, unit tests.
+- New settings (see `backend/.env.example`): `APPROVAL_LINK_SECRET`, `PUBLIC_WEB_URL`, `APPROVAL_LINK_TTL_HOURS`,
+  `EMERGENCY_CONTACT_ACTIVATION_HOURS`, `MEDIUM/HARD_LOCK_COOLDOWN_HOURS`, resend/lockout/throttle limits,
+  `PAYMENT_SANDBOX_ENABLED`, `MAX_REQUEST_BODY_BYTES`, `REFRESH_REUSE_GRACE_SECONDS`. Web: `NEXT_PUBLIC_API_URL`.
+- Migration `9f3c1a7e5b20`.
+
+### Upgrade notes
+- **Existing emergency contacts become unusable until verified** (they were never verified). Users re-verify them from Profile.
+- Set `APPROVAL_LINK_SECRET` (and `PUBLIC_WEB_URL`) before enabling the emergency flow; it must differ from the other secrets.
+- Older app builds will get 422 on money-moving calls (no `Idempotency-Key`) and cannot complete deposits.
+
+---
+
 ## Unreleased — Phase 1: make it run, and keep it running (2026-12-22)
 
 First execution of the backend against real MySQL 8.0 / Redis 7: migrations apply, `alembic check` is clean,

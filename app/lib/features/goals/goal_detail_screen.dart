@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import '../../core/theme/app_theme.dart';
+import 'goal_extras.dart';
 import '../../models/api_models.dart';
 import '../../routes/app_router.dart';
 import '../../services/providers.dart';
@@ -56,7 +57,10 @@ class _GoalDetailState extends ConsumerState<GoalDetailScreen> {
                 slivers: [
                   SliverToBoxAdapter(child: _ProgressCard(goal: _goal)),
                   SliverToBoxAdapter(child: _StatsRow(goal: _goal)),
+                  if (_goal.status == 'COMPLETED' && _goal.savedAmount > 0)
+                    SliverToBoxAdapter(child: ReleaseBanner(goal: _goal, onReleased: _refresh)),
                   SliverToBoxAdapter(child: _Actions(goal: _goal)),
+                  SliverToBoxAdapter(child: AutoSaveCard(goal: _goal)),
                   SliverToBoxAdapter(
                     child: txnsAsync.when(
                       data: (all) {
