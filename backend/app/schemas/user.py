@@ -1,7 +1,9 @@
-from datetime import date, datetime
+from datetime import date
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, EmailStr, field_validator
+
+from app.schemas.types import UTCDateTime
 
 
 class UserProfile(BaseModel):
@@ -16,8 +18,8 @@ class UserProfile(BaseModel):
     kyc_status: str
     role: str
     is_active: bool
-    created_at: datetime
-    updated_at: datetime
+    created_at: UTCDateTime
+    updated_at: UTCDateTime
 
 
 class UpdateProfileRequest(BaseModel):

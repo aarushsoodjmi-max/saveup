@@ -21,6 +21,7 @@ from app.schemas.common import MessageResponse
 from app.schemas.user import UserProfile
 from app.services.account_service import AccountService
 from app.services.device_service import DeviceService
+from app.services.export_service import export_user_data
 
 router = APIRouter(tags=["Account"])
 
@@ -148,3 +149,12 @@ def register_device(
 def remove_device(device_id: str, current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     DeviceService(db).delete(current_user, device_id)
     return None
+
+
+# --- data access ------------------------------------------------------------------
+
+
+@router.get("/account/export")
+def export_my_data(current_user: User = Depends(get_current_user), db: Session = Depends(get_db)) -> dict:
+    """Everything held about the signed-in person (DPDP access request)."""
+    return export_user_data(db, current_user)

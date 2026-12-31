@@ -1,7 +1,7 @@
 from datetime import UTC, date, datetime
 from uuid import UUID, uuid4
 
-from sqlalchemy import Boolean, Date, DateTime, Enum, String
+from sqlalchemy import Boolean, Date, DateTime, Enum, Integer, String
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.database import Base
@@ -62,6 +62,10 @@ class User(Base):
         server_default="USER",
         nullable=False,
     )
+
+    # Admin TOTP enrolment generation; 0 = not enrolled. The secret itself is
+    # derived from ADMIN_MFA_KEY, so the database never holds it.
+    totp_version: Mapped[int] = mapped_column(Integer, default=0, server_default="0", nullable=False)
 
     # Account deletion: requested -> cooling-off -> anonymised.
     deletion_requested_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)

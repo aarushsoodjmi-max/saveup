@@ -7,6 +7,10 @@ from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.requests import Request
 from starlette.types import ASGIApp
 
+from app.core.config import settings
+from app.core.net import forwarded_client
+from app.core.redaction import redact_path
+
 REQUEST_ID_HEADER = "X-Request-ID"
 
 logger = logging.getLogger("saveup.request")
@@ -54,7 +58,7 @@ class RequestContextMiddleware(BaseHTTPMiddleware):
         logger.info(
             "%s %s -> %s (%.2fms) [%s]",
             request.method,
-            request.url.path,
+            redact_path(request.url.path),
             response.status_code,
             duration_ms,
             request_id,
@@ -120,3 +124,51 @@ class BodySizeLimitMiddleware:
             }
         )
         await send({"type": "http.response.body", "body": body})
+
+
+class ProxyHeadersMiddleware:
+    """Rewrites the client address from X-Forwarded-For, but only when the
+    request came from a configured proxy, so IP limits cannot be spoofed.
+    """
+
+    def __init__(self, app: ASGIApp):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] == "http" and settings.trusted_proxies and scope.get("client"):
+            headers = dict(scope["headers"])
+            forwarded = headers.get(b"x-forwarded-for", b"").decode("latin-1")
+            host, port = scope["client"]
+            scope = {**scope, "client": (forwarded_client(host, forwarded, settings.trusted_proxies), port)}
+        await self.app(scope, receive, send)
+
+
+class SecurityHeadersMiddleware:
+    def __init__(self, app: ASGIApp):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+        extra = [
+            (b"x-content-type-options", b"nosniff"),
+            (b"x-frame-options", b"DENY"),
+            (b"referrer-policy", b"no-referrer"),
+            (b"permissions-policy", b"camera=(), microphone=(), geolocation=()"),
+        ]
+        if scope["path"].startswith(settings.api_v1_prefix):
+            extra += [
+                (b"cache-control", b"no-store"),
+                (b"content-security-policy", b"default-src 'none'; frame-ancestors 'none'"),
+            ]
+        if settings.is_production:
+            extra.append((b"strict-transport-security", b"max-age=31536000; includeSubDomains"))
+
+        async def with_headers(message):
+            if message["type"] == "http.response.start":
+                present = {name.lower() for name, _ in message.get("headers", [])}
+                message["headers"] = list(message.get("headers", [])) + [h for h in extra if h[0] not in present]
+            await send(message)
+
+        await self.app(scope, receive, with_headers)

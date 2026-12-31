@@ -1,9 +1,12 @@
 from uuid import UUID
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Request
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
+from app.core.admin_auth import require_admin_session
+from app.core.config import settings
 from app.core.dependencies import Pagination, get_db, get_pagination, require_admin
 from app.core.exceptions import ConflictError, NotFoundError
 from app.jobs.definitions import JOBS
@@ -27,12 +30,13 @@ from app.schemas.admin import (
 from app.schemas.common import PaginatedResponse, build_pagination_meta
 from app.schemas.ledger import TransactionResponse
 from app.schemas.withdrawal import WithdrawalResponse
+from app.services import admin_audit
 from app.services.admin_service import AdminService
 from app.services.fraud_service import FraudService
 from app.services.reconciliation_service import ReconciliationService
 from app.services.withdrawal_service import WithdrawalService
 
-router = APIRouter(prefix="/admin", tags=["Admin"], dependencies=[Depends(require_admin)])
+router = APIRouter(prefix="/admin", tags=["Admin"], dependencies=[Depends(require_admin_session)])
 
 
 @router.get("/users", response_model=PaginatedResponse[AdminUserResponse])
@@ -49,13 +53,44 @@ def list_users(
 
 
 @router.patch("/users/{user_id}/kyc")
-def update_kyc_status(user_id: UUID, payload: KYCUpdateRequest, db: Session = Depends(get_db)):
+def update_kyc_status(
+    user_id: UUID,
+    payload: KYCUpdateRequest,
+    request: Request,
+    admin: User = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
+    target = db.get(User, user_id)
+    if target is None:
+        raise NotFoundError("User not found")
+    if settings.four_eyes_enforced:
+        approval = admin_audit.propose(
+            db, request, admin, "kyc.update", user_id, {"kyc_status": str(payload.kyc_status)}
+        )
+        return _pending_response(approval.id)
+    admin_audit.record(
+        db, request, admin, "kyc.update", user_id,
+        before={"kyc_status": target.kyc_status}, after={"kyc_status": str(payload.kyc_status)},
+    )
     user = AdminService(db).update_kyc_status(user_id, payload.kyc_status)
     return {"id": str(user.id), "kyc_status": user.kyc_status}
 
 
 @router.patch("/users/{user_id}/active")
-def set_user_active_status(user_id: UUID, is_active: bool, db: Session = Depends(get_db)):
+def set_user_active_status(
+    user_id: UUID,
+    is_active: bool,
+    request: Request,
+    admin: User = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
+    target = db.get(User, user_id)
+    if target is None:
+        raise NotFoundError("User not found")
+    admin_audit.record(
+        db, request, admin, "user.active", user_id,
+        before={"is_active": target.is_active}, after={"is_active": is_active},
+    )
     user = AdminService(db).set_active_status(user_id, is_active)
     return {"id": str(user.id), "is_active": user.is_active}
 
@@ -98,13 +133,32 @@ def list_pending_withdrawals(db: Session = Depends(get_db), pagination: Paginati
 
 
 @router.post("/withdrawals/{request_id}/approve", response_model=WithdrawalResponse)
-def admin_approve_withdrawal(request_id: UUID, db: Session = Depends(get_db)):
+def admin_approve_withdrawal(
+    request_id: UUID, request: Request, admin: User = Depends(require_admin), db: Session = Depends(get_db)
+):
+    if settings.four_eyes_enforced:
+        approval = admin_audit.propose(db, request, admin, "withdrawal.approve", request_id, {})
+        return _pending_response(approval.id)
+    admin_audit.record(db, request, admin, "withdrawal.approve", request_id)
     return WithdrawalService(db).admin_approve_withdrawal(request_id)
 
 
 @router.post("/withdrawals/{request_id}/reject", response_model=WithdrawalResponse)
-def admin_reject_withdrawal(request_id: UUID, payload: AdminWithdrawalRejectRequest, db: Session = Depends(get_db)):
+def admin_reject_withdrawal(
+    request_id: UUID,
+    payload: AdminWithdrawalRejectRequest,
+    request: Request,
+    admin: User = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
+    admin_audit.record(
+        db, request, admin, "withdrawal.reject", request_id, after={"reason": payload.rejection_reason}
+    )
     return WithdrawalService(db).admin_reject_withdrawal(request_id, payload.rejection_reason)
+
+
+def _pending_response(approval_id: UUID) -> JSONResponse:
+    return JSONResponse(status_code=202, content={"status": "PENDING_APPROVAL", "approval_id": str(approval_id)})
 
 
 # --- achievements catalogue ---------------------------------------------------------
@@ -116,23 +170,39 @@ def admin_list_achievements(db: Session = Depends(get_db)):
 
 
 @router.post("/achievements", response_model=AchievementAdminResponse, status_code=201)
-def admin_create_achievement(payload: AchievementAdminRequest, db: Session = Depends(get_db)):
+def admin_create_achievement(
+    payload: AchievementAdminRequest,
+    request: Request,
+    admin: User = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
     repo = AchievementRepository(db)
     if repo.get_by_code(payload.code) is not None:
         raise ConflictError("An achievement with this code already exists")
     achievement = Achievement(**payload.model_dump())
     db.add(achievement)
+    admin_audit.record(db, request, admin, "achievement.create", payload.code, after=payload.model_dump(mode="json"))
     db.commit()
     db.refresh(achievement)
     return achievement
 
 
 @router.patch("/achievements/{achievement_id}", response_model=AchievementAdminResponse)
-def admin_update_achievement(achievement_id: UUID, payload: AchievementAdminUpdate, db: Session = Depends(get_db)):
+def admin_update_achievement(
+    achievement_id: UUID,
+    payload: AchievementAdminUpdate,
+    request: Request,
+    admin: User = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
     """Wording and threshold only; the code and metric are what users' unlocks refer to."""
     achievement = db.get(Achievement, achievement_id)
     if achievement is None:
         raise NotFoundError("Achievement not found")
+    admin_audit.record(
+        db, request, admin, "achievement.update", achievement_id,
+        after=payload.model_dump(mode="json", exclude_unset=True),
+    )
     for field, value in payload.model_dump(exclude_unset=True).items():
         setattr(achievement, field, value)
     db.commit()
@@ -141,11 +211,14 @@ def admin_update_achievement(achievement_id: UUID, payload: AchievementAdminUpda
 
 
 @router.delete("/achievements/{achievement_id}", status_code=204)
-def admin_delete_achievement(achievement_id: UUID, db: Session = Depends(get_db)):
+def admin_delete_achievement(
+    achievement_id: UUID, request: Request, admin: User = Depends(require_admin), db: Session = Depends(get_db)
+):
     achievement = db.get(Achievement, achievement_id)
     if achievement is None:
         raise NotFoundError("Achievement not found")
     db.query(UserAchievement).filter(UserAchievement.achievement_id == achievement_id).delete()
+    admin_audit.record(db, request, admin, "achievement.delete", achievement_id)
     db.delete(achievement)
     db.commit()
     return None
@@ -180,8 +253,9 @@ def admin_reconciliation_exceptions(status: str | None = "OPEN", db: Session = D
 
 @router.post("/reconciliation/exceptions/{exception_id}/resolve", response_model=ReconciliationExceptionResponse)
 def admin_resolve_exception(
-    exception_id: UUID, payload: ResolveRequest, admin: User = Depends(require_admin), db: Session = Depends(get_db)
+    exception_id: UUID, payload: ResolveRequest, request: Request, admin: User = Depends(require_admin), db: Session = Depends(get_db)
 ):
+    admin_audit.record(db, request, admin, "reconciliation.resolve", exception_id, after={"note": payload.note})
     return ReconciliationService(db).resolve(exception_id, admin_id=admin.id, note=payload.note)
 
 
@@ -191,10 +265,12 @@ def admin_review_flags(status: str | None = "OPEN", db: Session = Depends(get_db
 
 
 @router.post("/review-flags/{flag_id}/clear", response_model=ReviewFlagResponse)
-def admin_clear_flag(flag_id: UUID, payload: ResolveRequest, admin: User = Depends(require_admin), db: Session = Depends(get_db)):
+def admin_clear_flag(flag_id: UUID, payload: ResolveRequest, request: Request, admin: User = Depends(require_admin), db: Session = Depends(get_db)):
+    admin_audit.record(db, request, admin, "review_flag.clear", flag_id, after={"note": payload.note})
     return FraudService(db).resolve(flag_id, admin_id=admin.id, decision="CLEARED", note=payload.note)
 
 
 @router.post("/review-flags/{flag_id}/block", response_model=ReviewFlagResponse)
-def admin_block_flag(flag_id: UUID, payload: ResolveRequest, admin: User = Depends(require_admin), db: Session = Depends(get_db)):
+def admin_block_flag(flag_id: UUID, payload: ResolveRequest, request: Request, admin: User = Depends(require_admin), db: Session = Depends(get_db)):
+    admin_audit.record(db, request, admin, "review_flag.block", flag_id, after={"note": payload.note})
     return FraudService(db).resolve(flag_id, admin_id=admin.id, decision="BLOCKED", note=payload.note)

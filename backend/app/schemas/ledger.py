@@ -1,8 +1,9 @@
-from datetime import datetime
 from decimal import Decimal
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
+
+from app.schemas.types import UTCDateTime
 
 
 class AmountRequest(BaseModel):
@@ -26,5 +27,5 @@ class TransactionResponse(BaseModel):
     reference_type: str | None
     reference_id: UUID | None
     idempotency_key: str | None
-    created_at: datetime
-    updated_at: datetime
+    created_at: UTCDateTime
+    updated_at: UTCDateTime

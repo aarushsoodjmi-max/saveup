@@ -1,8 +1,10 @@
-from datetime import date, datetime
+from datetime import date
 from decimal import Decimal
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
+
+from app.schemas.types import UTCDateTime
 
 
 class KYCUpdateRequest(BaseModel):
@@ -35,7 +37,7 @@ class AdminUserResponse(BaseModel):
     kyc_status: str
     role: str
     is_active: bool
-    created_at: datetime
+    created_at: UTCDateTime
     total_saved: Decimal
 
 
@@ -79,9 +81,9 @@ class AchievementAdminResponse(BaseModel):
 class JobHealthResponse(BaseModel):
     job: str
     interval_seconds: int
-    last_ok_at: datetime | None
+    last_ok_at: UTCDateTime | None
     last_ok_items: int | None
-    last_failed_at: datetime | None
+    last_failed_at: UTCDateTime | None
     last_error: str | None
     lag_seconds: int | None
     is_late: bool
@@ -112,7 +114,7 @@ class ReconciliationExceptionResponse(BaseModel):
     detail: str
     status: str
     note: str | None
-    created_at: datetime
+    created_at: UTCDateTime
 
 
 class ReviewFlagResponse(BaseModel):
@@ -125,4 +127,4 @@ class ReviewFlagResponse(BaseModel):
     detail: str
     status: str
     note: str | None
-    created_at: datetime
+    created_at: UTCDateTime

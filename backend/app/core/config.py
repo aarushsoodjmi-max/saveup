@@ -1,3 +1,4 @@
+import os
 from functools import lru_cache
 
 from pydantic import field_validator, model_validator
@@ -10,6 +11,7 @@ PLACEHOLDER_SECRETS = {
     "CHANGE_ME_OTP_PEPPER",
     "CHANGE_ME_PAYMENT_WEBHOOK_SECRET",
     "CHANGE_ME_APPROVAL_LINK_SECRET",
+    "CHANGE_ME_ADMIN_MFA_KEY",
 }
 WEAK_DB_PASSWORDS = {"", "password", "root", "saveup", "sample_password", "saveup_dev_password"}
 MIN_SECRET_LENGTH = 32
@@ -36,6 +38,10 @@ class Settings(BaseSettings):
     jwt_algorithm: str = "HS256"
     access_token_expire_minutes: int = 15
     refresh_token_expire_days: int = 30
+    # Key rotation: new tokens carry ``jwt_key_id``; retired keys listed as
+    # "kid:secret,kid:secret" still verify until their tokens expire.
+    jwt_key_id: str = "k1"
+    jwt_previous_keys: str = ""
 
     # --- OTP ---
     otp_length: int = 6
@@ -93,7 +99,28 @@ class Settings(BaseSettings):
     # --- Rate limiting (Redis token counters) ---
     rate_limit_otp_per_hour: int = 5
     rate_limit_login_per_hour: int = 10
-    rate_limit_default_per_minute: int = 60
+    # Global middleware (DEF-10).
+    rate_limit_enabled: bool = True
+    rate_limit_ip_per_minute: int = 300
+    rate_limit_user_per_minute: int = 120
+    rate_limit_sensitive_per_minute: int = 30  # per IP, per sensitive route group
+
+    # --- SMS pumping protection ---
+    sms_allowed_country_codes: str = ""  # e.g. "+91"; production defaults to +91
+    sms_otp_per_ip_per_hour: int = 20
+    sms_daily_budget: int = 2000
+
+    # --- Transport ---
+    # CIDRs of reverse proxies whose X-Forwarded-For is believed.
+    trusted_proxies: str = ""
+
+    # --- Admin hardening (both are forced on in production) ---
+    admin_mfa_required: bool = False
+    admin_mfa_key: str = "CHANGE_ME_ADMIN_MFA_KEY"
+    admin_mfa_session_minutes: int = 15
+    admin_four_eyes_required: bool = False
+    admin_approval_ttl_hours: int = 24
+    admin_ip_allowlist: str = ""  # CIDRs; empty allows any address
 
     # --- Ledger retry (transient MySQL write-conflict recovery) ---
     # Applies to retryable DBAPI errors surfaced during a row-locked
@@ -143,7 +170,11 @@ class Settings(BaseSettings):
     # --- Logging ---
     log_level: str = "INFO"
 
-    model_config = SettingsConfigDict(env_file=".env", extra="ignore")
+    # Files in /run/secrets (Docker / Kubernetes secret mounts) are read as
+    # settings, so secrets need not live in env files or images.
+    model_config = SettingsConfigDict(
+        env_file=".env", extra="ignore", secrets_dir="/run/secrets" if os.path.isdir("/run/secrets") else None
+    )
 
     @field_validator("environment")
     @classmethod
@@ -170,7 +201,7 @@ class Settings(BaseSettings):
             return self
 
         problems: list[str] = []
-        for name in ("jwt_secret_key", "otp_hash_secret", "payment_webhook_secret", "approval_link_secret"):
+        for name in ("jwt_secret_key", "otp_hash_secret", "payment_webhook_secret", "approval_link_secret", "admin_mfa_key"):
             value = getattr(self, name)
             if value in PLACEHOLDER_SECRETS:
                 problems.append(f"{name.upper()} is still the placeholder value")
@@ -178,6 +209,10 @@ class Settings(BaseSettings):
                 problems.append(f"{name.upper()} must be at least {MIN_SECRET_LENGTH} characters")
         if len({self.jwt_secret_key, self.otp_hash_secret, self.payment_webhook_secret, self.approval_link_secret}) < 4:
             problems.append("JWT_SECRET_KEY, OTP_HASH_SECRET, PAYMENT_WEBHOOK_SECRET and APPROVAL_LINK_SECRET must all differ")
+        if self.admin_mfa_key == self.jwt_secret_key:
+            problems.append("ADMIN_MFA_KEY must differ from JWT_SECRET_KEY")
+        if not self.rate_limit_enabled:
+            problems.append("RATE_LIMIT_ENABLED must be true")
         if self.debug:
             problems.append("DEBUG must be false")
         if self.otp_debug_expose:
@@ -208,6 +243,19 @@ class Settings(BaseSettings):
     @property
     def cors_origin_list(self) -> list[str]:
         return [origin.strip() for origin in self.cors_origins.split(",") if origin.strip()]
+
+    @property
+    def sms_country_codes(self) -> list[str]:
+        raw = self.sms_allowed_country_codes or ("+91" if self.is_production else "")
+        return [c.strip().lstrip("+") for c in raw.split(",") if c.strip()]
+
+    @property
+    def mfa_enforced(self) -> bool:
+        return self.admin_mfa_required or self.is_production
+
+    @property
+    def four_eyes_enforced(self) -> bool:
+        return self.admin_four_eyes_required or self.is_production
 
     @property
     def is_production(self) -> bool:

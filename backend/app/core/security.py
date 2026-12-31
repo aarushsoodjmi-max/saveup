@@ -50,13 +50,26 @@ def create_access_token(user_id: UUID, role: str) -> tuple[str, datetime]:
         "iat": _now(),
         "exp": expires_at,
     }
-    token = jwt.encode(payload, settings.jwt_secret_key, algorithm=settings.jwt_algorithm)
+    token = jwt.encode(
+        payload, settings.jwt_secret_key, algorithm=settings.jwt_algorithm, headers={"kid": settings.jwt_key_id}
+    )
     return token, expires_at
+
+
+def _verification_key(kid: str | None) -> str:
+    if kid is None or kid == settings.jwt_key_id:
+        return settings.jwt_secret_key
+    for entry in settings.jwt_previous_keys.split(","):
+        old_kid, _, secret = entry.strip().partition(":")
+        if old_kid == kid and secret:
+            return secret
+    raise InvalidTokenError("Unknown signing key")
 
 
 def decode_token(token: str, expected_type: TokenType) -> dict[str, Any]:
     try:
-        payload = jwt.decode(token, settings.jwt_secret_key, algorithms=[settings.jwt_algorithm])
+        kid = jwt.get_unverified_header(token).get("kid")
+        payload = jwt.decode(token, _verification_key(kid), algorithms=[settings.jwt_algorithm])
     except ExpiredSignatureError as exc:
         raise TokenError("Token has expired") from exc
     except InvalidTokenError as exc:

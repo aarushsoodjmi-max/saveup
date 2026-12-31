@@ -5,6 +5,7 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from app.core.time_utils import ensure_aware
+from app.schemas.types import UTCDateTime
 
 
 class _ScheduleFields(BaseModel):
@@ -47,12 +48,12 @@ class AutoSaveRunResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
     id: UUID
-    scheduled_for: datetime
+    scheduled_for: UTCDateTime
     status: str
     attempts: int
     failure_reason: str | None
     transaction_id: UUID | None
-    created_at: datetime
+    created_at: UTCDateTime
 
     @field_validator("scheduled_for", "created_at", mode="after")
     @classmethod
@@ -70,11 +71,11 @@ class AutoSavePlanResponse(BaseModel):
     day_of_week: int | None
     day_of_month: int | None
     status: str
-    next_run_at: datetime
-    retry_at: datetime | None
+    next_run_at: UTCDateTime
+    retry_at: UTCDateTime | None
     failure_count: int
     pause_reason: str | None
-    created_at: datetime
+    created_at: UTCDateTime
     @field_validator("next_run_at", "retry_at", "created_at", mode="after")
     @classmethod
     def _utc(cls, value: datetime | None) -> datetime | None:

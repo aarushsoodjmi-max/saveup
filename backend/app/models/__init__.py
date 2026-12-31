@@ -7,6 +7,7 @@ Anything not imported here is invisible to Alembic.
 """
 
 from app.models.achievement import Achievement, UserAchievement
+from app.models.admin_security import AdminApproval, AdminAuditLog
 from app.models.auto_save import AutoSavePlan, AutoSaveRun
 from app.models.device import Device
 from app.models.emergency_contact import EmergencyContact
@@ -28,6 +29,8 @@ from app.models.withdrawal_request import WithdrawalRequest
 
 __all__ = [
     "Achievement",
+    "AdminApproval",
+    "AdminAuditLog",
     "AutoSavePlan",
     "AutoSaveRun",
     "Device",

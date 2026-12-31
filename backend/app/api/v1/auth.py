@@ -19,6 +19,7 @@ from app.schemas.common import MessageResponse
 from app.services.auth_service import AuthService
 from app.services.otp_service import OTPService
 from app.services.rate_limit_service import RateLimitService
+from app.services.sms_guard import SmsGuard
 from app.services.sms_provider import sms_provider
 from app.services.token_service import TokenService
 
@@ -26,12 +27,13 @@ router = APIRouter(prefix="/auth", tags=["Authentication"])
 
 
 @router.post("/send-otp", response_model=SendOTPResponse)
-def send_otp(payload: SendOTPRequest, redis_client=Depends(get_redis)):
+def send_otp(payload: SendOTPRequest, request: Request, redis_client=Depends(get_redis)):
     RateLimitService(redis_client).hit(
         f"otp_send:{payload.phone_number}",
         limit=settings.rate_limit_otp_per_hour,
         window_seconds=3600,
     )
+    SmsGuard(redis_client).check(payload.phone_number, request.client.host if request.client else None)
     otp_service = OTPService(redis_client, provider=sms_provider)
     expires_in, resend_in, debug_otp = otp_service.send_otp(payload.phone_number)
     return SendOTPResponse(

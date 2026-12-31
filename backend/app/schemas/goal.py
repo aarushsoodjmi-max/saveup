@@ -1,8 +1,10 @@
-from datetime import date, datetime
+from datetime import date
 from decimal import Decimal
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
+
+from app.schemas.types import UTCDateTime
 
 
 class GoalCreateRequest(BaseModel):
@@ -77,12 +79,12 @@ class GoalResponse(BaseModel):
     deadline: date | None
     lock_type: str
     status: str
-    completed_at: datetime | None
-    created_at: datetime
-    updated_at: datetime
+    completed_at: UTCDateTime | None
+    created_at: UTCDateTime
+    updated_at: UTCDateTime
     remaining_amount: Decimal
     progress_percentage: float
-    released_at: datetime | None = None
+    released_at: UTCDateTime | None = None
     # Filled in by the API using the person's timezone (see goal_insights).
     days_left: int | None = None
     off_track: bool = False

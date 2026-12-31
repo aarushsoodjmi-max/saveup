@@ -5,6 +5,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from app.core.time_utils import ensure_aware
 from app.schemas.auth import normalize_phone
+from app.schemas.types import UTCDateTime
 
 
 def _otp(value: str) -> str:
@@ -21,8 +22,8 @@ class DeleteAccountRequest(BaseModel):
 
 
 class DeletionStatus(BaseModel):
-    deletion_requested_at: datetime | None
-    deletion_scheduled_for: datetime | None
+    deletion_requested_at: UTCDateTime | None
+    deletion_scheduled_for: UTCDateTime | None
 
     @field_validator("deletion_requested_at", "deletion_scheduled_for", mode="after")
     @classmethod
@@ -59,9 +60,9 @@ class SessionResponse(BaseModel):
     device_id: str | None
     device_name: str | None
     ip_address: str | None
-    created_at: datetime
-    last_used_at: datetime | None
-    expires_at: datetime
+    created_at: UTCDateTime
+    last_used_at: UTCDateTime | None
+    expires_at: UTCDateTime
 
     @field_validator("created_at", "last_used_at", "expires_at", mode="after")
     @classmethod
@@ -83,7 +84,7 @@ class DeviceResponse(BaseModel):
     device_name: str | None
     platform: str
     has_push_token: bool = False
-    last_seen_at: datetime
+    last_seen_at: UTCDateTime
 
     @field_validator("last_seen_at", mode="after")
     @classmethod

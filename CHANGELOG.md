@@ -1,5 +1,11 @@
 # Changelog — SaveUp
 
+## Phase 5 (2026-12-30)
+
+- Added rate limiting, SMS abuse controls, security headers, JWT key rotation, admin TOTP / audit / four-eyes, data export.
+- **Breaking for production:** `ADMIN_MFA_KEY` is required; admins need TOTP; KYC changes and withdrawal overrides need a second admin.
+- Fixed CI: npm audit advisory; Android config pointed at local machine paths.
+
 ## Unreleased — Phase 4: money safety (2026-12-27)
 
 D1 (real vs simulated money) was not stated, so this took the **simulated-money branch** and built the money-safety

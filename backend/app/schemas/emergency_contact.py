@@ -1,9 +1,9 @@
-from datetime import datetime
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from app.schemas.auth import normalize_phone
+from app.schemas.types import UTCDateTime
 
 
 class EmergencyContactCreateRequest(BaseModel):
@@ -37,12 +37,12 @@ class EmergencyContactResponse(BaseModel):
     relationship_label: str
     phone_number: str
     is_verified: bool
-    verified_at: datetime | None = None
+    verified_at: UTCDateTime | None = None
     # Earliest moment this contact can be used for a withdrawal.
-    activates_at: datetime | None = None
+    activates_at: UTCDateTime | None = None
     # Verified AND past the activation delay.
     is_usable: bool = False
-    created_at: datetime
+    created_at: UTCDateTime
     # Only on create / resend, and only outside production (see
     # settings.otp_debug_expose).
     debug_otp: str | None = None

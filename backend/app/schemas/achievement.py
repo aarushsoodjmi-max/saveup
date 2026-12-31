@@ -1,8 +1,10 @@
-from datetime import date, datetime
+from datetime import date
 from decimal import Decimal
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict
+
+from app.schemas.types import UTCDateTime
 
 
 class AchievementResponse(BaseModel):
@@ -21,7 +23,7 @@ class UnlockedAchievementResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
     achievement: AchievementResponse
-    unlocked_at: datetime
+    unlocked_at: UTCDateTime
 
 
 class StreakResponse(BaseModel):

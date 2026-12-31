@@ -1,10 +1,10 @@
-from datetime import datetime
 from decimal import Decimal
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from app.core.enums import WithdrawalReason
+from app.schemas.types import UTCDateTime
 
 
 class WithdrawalRequestCreate(BaseModel):
@@ -67,11 +67,11 @@ class WithdrawalResponse(BaseModel):
     reason: str
     reason_notes: str | None
     status: str
-    cooldown_ends_at: datetime | None
+    cooldown_ends_at: UTCDateTime | None
     rejection_reason: str | None
-    requested_at: datetime
-    approved_at: datetime | None
-    completed_at: datetime | None
+    requested_at: UTCDateTime
+    approved_at: UTCDateTime | None
+    completed_at: UTCDateTime | None
     # Only populated on the create-request response, and only outside
     # production (see settings.otp_debug_expose) -- lets the approval
     # flow be exercised end-to-end without a real SMS provider.
@@ -89,8 +89,8 @@ class ApprovalSummary(BaseModel):
     reason: str
     reason_notes: str | None
     lock_type: str | None
-    requested_at: datetime
-    link_expires_at: datetime
+    requested_at: UTCDateTime
+    link_expires_at: UTCDateTime
     locked: bool
     code_active: bool
 

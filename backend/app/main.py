@@ -9,6 +9,7 @@ from app.api.v1 import (
     account,
     achievements,
     admin,
+    admin_security,
     auth,
     auto_save,
     calendar,
@@ -29,7 +30,14 @@ from app.core import redis as redis_module
 from app.core.config import settings
 from app.core.database import engine
 from app.core.error_handlers import register_exception_handlers
-from app.core.middleware import BodySizeLimitMiddleware, RequestContextMiddleware, configure_logging
+from app.core.middleware import (
+    BodySizeLimitMiddleware,
+    ProxyHeadersMiddleware,
+    RequestContextMiddleware,
+    SecurityHeadersMiddleware,
+    configure_logging,
+)
+from app.core.rate_limit_middleware import RateLimitMiddleware
 
 configure_logging(settings.log_level)
 logger = logging.getLogger("saveup.startup")
@@ -67,6 +75,8 @@ app = FastAPI(
 )
 
 # --- Middleware (order matters: outermost added last is outermost) ---
+# Innermost, so a 429 still gets CORS headers and a request id.
+app.add_middleware(RateLimitMiddleware)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.cors_origin_list,
@@ -76,6 +86,8 @@ app.add_middleware(
 )
 app.add_middleware(RequestContextMiddleware)
 app.add_middleware(BodySizeLimitMiddleware, max_bytes=settings.max_request_body_bytes)
+app.add_middleware(SecurityHeadersMiddleware)
+app.add_middleware(ProxyHeadersMiddleware)
 
 # --- Exception handlers ---
 register_exception_handlers(app)
@@ -100,6 +112,7 @@ app.include_router(auto_save.router, prefix=API_PREFIX)
 app.include_router(account.router, prefix=API_PREFIX)
 app.include_router(meta.router, prefix=API_PREFIX)
 app.include_router(admin.router, prefix=API_PREFIX)
+app.include_router(admin_security.router, prefix=API_PREFIX)
 
 
 @app.get("/")

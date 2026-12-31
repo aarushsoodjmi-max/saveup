@@ -13,6 +13,7 @@ STRONG = {
     "OTP_HASH_SECRET": "o" * 40,
     "PAYMENT_WEBHOOK_SECRET": "p" * 40,
     "APPROVAL_LINK_SECRET": "a" * 40,
+    "ADMIN_MFA_KEY": "m" * 40,
     "CORS_ORIGINS": "https://app.saveup.example",
     "PUBLIC_WEB_URL": "https://saveup.example",
 }

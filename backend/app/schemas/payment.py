@@ -1,8 +1,9 @@
-from datetime import datetime
 from decimal import Decimal
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
+
+from app.schemas.types import UTCDateTime
 
 
 class CreatePaymentOrderRequest(BaseModel):
@@ -20,7 +21,7 @@ class PaymentOrderResponse(BaseModel):
     provider: str
     provider_order_id: str
     status: str
-    created_at: datetime
+    created_at: UTCDateTime
 
 
 class VerifyPaymentRequest(BaseModel):

@@ -1,7 +1,8 @@
-from datetime import datetime
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict
+
+from app.schemas.types import UTCDateTime
 
 
 class NotificationResponse(BaseModel):
@@ -13,7 +14,7 @@ class NotificationResponse(BaseModel):
     type: str
     is_read: bool
     deep_link: str | None = None
-    created_at: datetime
+    created_at: UTCDateTime
 
 
 class UnreadCountResponse(BaseModel):
